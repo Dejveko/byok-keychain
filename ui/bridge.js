@@ -6,7 +6,9 @@
   const listeners = {
     "chat:chunk": new Set(),
     "chat:done": new Set(),
-    "chat:error": new Set()
+    "chat:error": new Set(),
+    "agent:tool_step": new Set(),
+    "agent:approval_needed": new Set()
   };
 
   // Subscribe to streaming chat deltas pushed from the Go backend.
@@ -64,6 +66,9 @@
     saveSkill: (skill) => apiRequest("/api/skills", "POST", skill),
     deleteSkill: (id) => apiRequest(`/api/skills?id=${encodeURIComponent(id)}`, "DELETE"),
 
+    pickWorkspace: () => apiRequest("/api/workspace/pick", "POST"),
+    approveToolCall: (decision) => apiRequest("/api/agent/approve", "POST", decision),
+
     sendChat: (payload) => apiRequest("/api/chat/send", "POST", payload),
     stopChat: (streamId) => apiRequest("/api/chat/stop", "POST", { streamId }),
     openExternal: (url) => apiRequest("/api/external", "POST", { url }),
@@ -79,6 +84,14 @@
     onChatError: (cb) => {
       listeners["chat:error"].add(cb);
       return () => listeners["chat:error"].delete(cb);
+    },
+    onAgentStep: (cb) => {
+      listeners["agent:tool_step"].add(cb);
+      return () => listeners["agent:tool_step"].delete(cb);
+    },
+    onAgentApproval: (cb) => {
+      listeners["agent:approval_needed"].add(cb);
+      return () => listeners["agent:approval_needed"].delete(cb);
     }
   };
 

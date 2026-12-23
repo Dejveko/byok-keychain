@@ -43,6 +43,9 @@ type Server struct {
 	streamsMu     sync.Mutex
 	activeStreams map[string]context.CancelFunc
 
+	approvalsMu      sync.Mutex
+	pendingApprovals map[string]chan ToolApprovalDecision
+
 	subsMu      sync.Mutex
 	subscribers map[chan sseEvent]struct{}
 }
@@ -53,12 +56,13 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 		return nil, err
 	}
 	s := &Server{
-		store:         store,
-		uiFS:          uiFS,
-		token:         hex.EncodeToString(tokBytes),
-		onThemeChange: onThemeChange,
-		activeStreams: make(map[string]context.CancelFunc),
-		subscribers:   make(map[chan sseEvent]struct{}),
+		store:            store,
+		uiFS:             uiFS,
+		token:            hex.EncodeToString(tokBytes),
+		onThemeChange:    onThemeChange,
+		activeStreams:    make(map[string]context.CancelFunc),
+		pendingApprovals: make(map[string]chan ToolApprovalDecision),
+		subscribers:      make(map[chan sseEvent]struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -69,6 +73,8 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 	mux.HandleFunc("/api/conversations", s.requireAuth(s.handleConversations))
 	mux.HandleFunc("/api/conversations/export", s.requireAuth(s.handleExportConversation))
 	mux.HandleFunc("/api/skills", s.requireAuth(s.handleSkills))
+	mux.HandleFunc("/api/workspace/pick", s.requireAuth(s.handleWorkspacePick))
+	mux.HandleFunc("/api/agent/approve", s.requireAuth(s.handleAgentApprove))
 	mux.HandleFunc("/api/chat/send", s.requireAuth(s.handleChatSend))
 	mux.HandleFunc("/api/chat/stop", s.requireAuth(s.handleChatStop))
 	mux.HandleFunc("/api/external", s.requireAuth(s.handleOpenExternal))
@@ -550,11 +556,13 @@ func (s *Server) handleOpenExternal(w http.ResponseWriter, r *http.Request) {
 var localHostRe = regexp.MustCompile(`(?i)^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?`)
 
 type chatSendPayload struct {
-	StreamID   string        `json:"streamId"`
-	ProviderID string        `json:"providerId"`
-	Model      string        `json:"model"`
-	Messages   []ChatMessage `json:"messages"`
-	SkillIDs   []string      `json:"skillIds,omitempty"`
+	StreamID      string        `json:"streamId"`
+	ProviderID    string        `json:"providerId"`
+	Model         string        `json:"model"`
+	Messages      []ChatMessage `json:"messages"`
+	SkillIDs      []string      `json:"skillIds,omitempty"`
+	Mode          string        `json:"mode,omitempty"`
+	WorkspacePath string        `json:"workspacePath,omitempty"`
 }
 
 // BuildAPIMessages converts stored chat history into the OpenAI Chat Completions wire format.
@@ -698,20 +706,13 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 
 	activeSkills := s.store.GetSkillsByIDs(payload.SkillIDs)
 	sysPrompt := composeSystemPrompt(settings.SystemPrompt, activeSkills)
-	apiMsgs := BuildAPIMessages(sysPrompt, payload.Messages)
-	reqBody := map[string]interface{}{
-		"model":    payload.Model,
-		"messages": apiMsgs,
-		"stream":   true,
+	mode := strings.ToLower(strings.TrimSpace(payload.Mode))
+	if mode != "plan" && mode != "ask" && mode != "auto" {
+		mode = "chat"
 	}
-	if !strings.Contains(strings.ToLower(payload.Model), "reasoner") {
-		reqBody["temperature"] = settings.Temperature
-	}
-
-	encodedBody, err := json.Marshal(reqBody)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	workspacePath := strings.TrimSpace(payload.WorkspacePath)
+	if workspacePath == "" {
+		workspacePath = strings.TrimSpace(settings.WorkspacePath)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -719,7 +720,27 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	s.activeStreams[payload.StreamID] = cancel
 	s.streamsMu.Unlock()
 
-	go s.runStream(ctx, payload.StreamID, baseURL, provider.APIKey, encodedBody)
+	if mode == "chat" {
+		apiMsgs := BuildAPIMessages(sysPrompt, payload.Messages)
+		reqBody := map[string]interface{}{
+			"model":    payload.Model,
+			"messages": apiMsgs,
+			"stream":   true,
+		}
+		if !strings.Contains(strings.ToLower(payload.Model), "reasoner") {
+			reqBody["temperature"] = settings.Temperature
+		}
+		encodedBody, err := json.Marshal(reqBody)
+		if err != nil {
+			cancel()
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		go s.runStream(ctx, payload.StreamID, baseURL, provider.APIKey, encodedBody)
+	} else {
+		provCopy := *provider
+		go s.runAgentLoop(ctx, payload.StreamID, provCopy, payload.Model, sysPrompt, settings.Temperature, mode, workspacePath, payload.Messages)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

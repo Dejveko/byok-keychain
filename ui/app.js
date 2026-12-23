@@ -10,7 +10,8 @@ const state = {
   pendingAttachments: [],
   skills: [],
   activeSkillIds: [],
-  editingSkillId: null
+  editingSkillId: null,
+  activeApprovals: []
 };
 
 const PRESETS = {
@@ -64,6 +65,12 @@ const dropOverlayEl = $("dropOverlay");
 const dropOverlayTextEl = $("dropOverlayText");
 const providerSelectEl = $("providerSelect");
 const modelSelectEl = $("modelSelect");
+const workspacePillEl = $("workspacePill");
+const workspaceBtnEl = $("workspaceBtn");
+const workspaceLabelEl = $("workspaceLabel");
+const workspaceClearBtnEl = $("workspaceClearBtn");
+const modeSelectorEl = $("modeSelector");
+const composerHintEl = $("composerHint");
 const attachCapBadgeEl = $("attachCapBadge");
 const systemPromptBadgeEl = $("systemPromptBadge");
 const exportBtnEl = $("exportBtn");
@@ -888,6 +895,89 @@ function renderTopbar() {
   updatePromptBadge();
   updateExportButtonState();
   updateAttachmentControls();
+  updateWorkspaceAndModeUI();
+}
+
+function updateWorkspaceAndModeUI() {
+  const ws = (state.settings?.workspacePath || "").trim();
+  const base = ws ? ws.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "";
+  workspaceLabelEl.textContent = base ? `WS: ${base}` : "Workspace: None";
+  workspaceBtnEl.title = ws ? `Workspace: ${ws}` : "Select workspace folder for Plan/Ask/Auto modes";
+  workspacePillEl.classList.toggle("active", Boolean(ws));
+  workspaceClearBtnEl.classList.toggle("hidden", !ws);
+
+  const mode = state.settings?.agentMode || "chat";
+  modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+  const hints = {
+    chat: "Enter to send · Plain chat",
+    plan: ws ? "Plan mode · Read-only workspace" : "Plan mode · No folder attached",
+    ask: ws ? "Ask mode · Confirms writes/cmds" : "Ask mode · No folder attached",
+    auto: ws ? "Auto mode · Scoped to workspace" : "Auto mode · No folder attached"
+  };
+  composerHintEl.textContent = hints[mode] || "Enter to send";
+}
+
+function buildToolStepsEl(steps) {
+  const wrap = document.createElement("div");
+  wrap.className = "tool-steps";
+  for (const step of steps) {
+    const det = document.createElement("details");
+    det.className = "tool-step-card";
+    if (step.status === "error" || step.status === "denied") {
+      det.open = true;
+    }
+    const badgeCls = escapeHtml(step.status || "done");
+    det.innerHTML = `<summary><span class="step-badge ${badgeCls}">${badgeCls}</span><span>${escapeHtml(step.summary || step.name)}</span></summary>${step.output ? `<pre class="tool-step-output">${escapeHtml(step.output)}</pre>` : ""}`;
+    wrap.appendChild(det);
+  }
+  return wrap;
+}
+
+function buildApprovalCardEl(approval) {
+  const card = document.createElement("div");
+  card.className = "approval-card";
+  card.innerHTML = `<div class="approval-title">Approve action: ${escapeHtml(approval.summary || approval.toolName)}</div><pre class="approval-preview">${escapeHtml(approval.preview || "")}</pre>`;
+
+  const actions = document.createElement("div");
+  actions.className = "approval-actions";
+
+  const approveBtn = document.createElement("button");
+  approveBtn.type = "button";
+  approveBtn.className = "btn-primary";
+  approveBtn.textContent = "Approve";
+
+  const autoBtn = document.createElement("button");
+  autoBtn.type = "button";
+  autoBtn.className = "btn-small";
+  autoBtn.textContent = "Auto for this run";
+
+  const denyBtn = document.createElement("button");
+  denyBtn.type = "button";
+  denyBtn.className = "btn-danger-ghost";
+  denyBtn.textContent = "Deny";
+
+  const resolve = async (approved, switchToAuto = false) => {
+    approveBtn.disabled = autoBtn.disabled = denyBtn.disabled = true;
+    state.activeApprovals = state.activeApprovals.filter((a) => a.approvalId !== approval.approvalId);
+    updateStreamingMessageDOM(false);
+    await window.api.approveToolCall({
+      approvalId: approval.approvalId,
+      approved,
+      switchToAuto
+    });
+  };
+
+  approveBtn.addEventListener("click", () => resolve(true, false));
+  autoBtn.addEventListener("click", () => resolve(true, true));
+  denyBtn.addEventListener("click", () => resolve(false, false));
+
+  actions.appendChild(approveBtn);
+  actions.appendChild(autoBtn);
+  actions.appendChild(denyBtn);
+  card.appendChild(actions);
+  return card;
 }
 
 function updatePromptBadge() {
@@ -1164,6 +1254,17 @@ function createMessageRow(msg, index) {
     if (msg.error) {
       bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
     } else {
+      if (Array.isArray(msg.toolSteps) && msg.toolSteps.length > 0) {
+        bubble.appendChild(buildToolStepsEl(msg.toolSteps));
+      }
+      if (isRowStreaming && state.activeApprovals.length > 0) {
+        const apprWrap = document.createElement("div");
+        apprWrap.className = "approval-slot";
+        for (const a of state.activeApprovals) {
+          apprWrap.appendChild(buildApprovalCardEl(a));
+        }
+        bubble.appendChild(apprWrap);
+      }
       const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
       if (reasoning) {
         const details = document.createElement("details");
@@ -1225,6 +1326,34 @@ function updateStreamingMessageDOM(finalize = false) {
   if (msg.error) {
     bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
   } else {
+    // Sync tool step trace cards
+    const existingSteps = bubble.querySelector(".tool-steps");
+    if (Array.isArray(msg.toolSteps) && msg.toolSteps.length > 0) {
+      const newStepsEl = buildToolStepsEl(msg.toolSteps);
+      if (existingSteps) existingSteps.replaceWith(newStepsEl);
+      else bubble.insertBefore(newStepsEl, bubble.firstChild);
+    } else if (existingSteps) {
+      existingSteps.remove();
+    }
+
+    // Sync inline approval cards for Ask mode
+    const existingAppr = bubble.querySelector(".approval-slot");
+    if (!finalize && state.activeApprovals.length > 0) {
+      const slot = document.createElement("div");
+      slot.className = "approval-slot";
+      for (const a of state.activeApprovals) {
+        slot.appendChild(buildApprovalCardEl(a));
+      }
+      if (existingAppr) existingAppr.replaceWith(slot);
+      else {
+        const stepsRef = bubble.querySelector(".tool-steps");
+        if (stepsRef) stepsRef.after(slot);
+        else bubble.insertBefore(slot, bubble.firstChild);
+      }
+    } else if (existingAppr) {
+      existingAppr.remove();
+    }
+
     const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
     let details = bubble.querySelector("details.think-box");
 
@@ -1441,7 +1570,9 @@ async function sendMessage() {
       streamId,
       providerId: provider.id,
       model: state.settings.activeModel,
-      messages: historyToSend
+      messages: historyToSend,
+      mode: state.settings.agentMode || "chat",
+      workspacePath: state.settings.workspacePath || ""
     };
     if (state.activeSkillIds.length > 0) {
       chatPayload.skillIds = [...state.activeSkillIds];
@@ -1465,15 +1596,19 @@ function handleStreamChunk({ streamId, contentDelta, reasoningDelta }) {
   scheduleStreamingDOMUpdate();
 }
 
-async function handleStreamDone({ streamId, usage }) {
+async function handleStreamDone({ streamId, usage, toolSteps }) {
   if (streamId !== state.activeStreamId) return;
   if (streamRenderRaf) {
     cancelAnimationFrame(streamRenderRaf);
     streamRenderRaf = 0;
   }
+  state.activeApprovals = [];
   const conv = getActiveConversation();
   if (conv && conv.messages[state.streamingMsgIndex]) {
     conv.messages[state.streamingMsgIndex].usage = usage || null;
+    if (Array.isArray(toolSteps) && toolSteps.length > 0) {
+      conv.messages[state.streamingMsgIndex].toolSteps = toolSteps;
+    }
     conv.updatedAt = Date.now();
     await window.api.saveConversation(conv);
   }
@@ -1483,6 +1618,27 @@ async function handleStreamDone({ streamId, usage }) {
   setStreamingUI(false);
   renderHistory();
   messageInputEl.focus();
+}
+
+function handleAgentStep({ streamId, step }) {
+  if (streamId !== state.activeStreamId) return;
+  const conv = getActiveConversation();
+  if (!conv) return;
+  const msg = conv.messages[state.streamingMsgIndex];
+  if (!msg) return;
+  if (!Array.isArray(msg.toolSteps)) msg.toolSteps = [];
+  const idx = msg.toolSteps.findIndex((s) => s.id === step.id);
+  if (idx >= 0) msg.toolSteps[idx] = step;
+  else msg.toolSteps.push(step);
+  scheduleStreamingDOMUpdate();
+}
+
+function handleAgentApproval(data) {
+  if (data.streamId !== state.activeStreamId) return;
+  if (!state.activeApprovals.some((a) => a.approvalId === data.approvalId)) {
+    state.activeApprovals.push(data);
+  }
+  updateStreamingMessageDOM(false);
 }
 
 async function handleStreamError({ streamId, error }) {
@@ -1610,6 +1766,35 @@ function autoResizeInput() {
 
 $("newChatBtn").addEventListener("click", createNewChat);
 $("toggleSidebarBtn").addEventListener("click", () => sidebarEl.classList.toggle("collapsed"));
+workspaceBtnEl.addEventListener("click", async () => {
+  try {
+    const res = await window.api.pickWorkspace();
+    if (res.cancelled) return;
+    let chosen = res.path || "";
+    if (res.unavailable && !chosen) {
+      const manual = window.prompt("Enter workspace folder path:", state.settings.workspacePath || "");
+      if (manual === null) return;
+      chosen = manual.trim();
+    }
+    state.settings.workspacePath = chosen;
+    state.settings = await window.api.saveSettings(state.settings);
+    updateWorkspaceAndModeUI();
+  } catch (err) {
+    showToast(`Workspace error: ${err.message || err}`);
+  }
+});
+workspaceClearBtnEl.addEventListener("click", async () => {
+  state.settings.workspacePath = "";
+  state.settings = await window.api.saveSettings(state.settings);
+  updateWorkspaceAndModeUI();
+});
+modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    state.settings.agentMode = btn.dataset.mode || "chat";
+    updateWorkspaceAndModeUI();
+    state.settings = await window.api.saveSettings(state.settings);
+  });
+});
 exportBtnEl.addEventListener("click", (e) => {
   e.stopPropagation();
   exportMenuEl.classList.toggle("hidden");
@@ -1952,6 +2137,8 @@ async function init() {
   window.api.onChatChunk(handleStreamChunk);
   window.api.onChatDone(handleStreamDone);
   window.api.onChatError(handleStreamError);
+  window.api.onAgentStep(handleAgentStep);
+  window.api.onAgentApproval(handleAgentApproval);
 }
 
 init();

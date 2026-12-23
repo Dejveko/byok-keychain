@@ -35,21 +35,38 @@ type storedProvider struct {
 }
 
 type Settings struct {
-	Theme            string     `json:"theme"`
-	ActiveProviderID string     `json:"activeProviderId"`
-	ActiveModel      string     `json:"activeModel"`
-	SystemPrompt     string     `json:"systemPrompt"`
-	Temperature      float64    `json:"temperature"`
-	Providers        []Provider `json:"providers"`
+	Theme                   string     `json:"theme"`
+	ActiveProviderID        string     `json:"activeProviderId"`
+	ActiveModel             string     `json:"activeModel"`
+	SystemPrompt            string     `json:"systemPrompt"`
+	Temperature             float64    `json:"temperature"`
+	AgentMode               string     `json:"agentMode"`
+	WorkspacePath           string     `json:"workspacePath"`
+	AutoApproveOrchestrator bool       `json:"autoApproveOrchestrator"`
+	MaxParallelBots         int        `json:"maxParallelBots"`
+	Providers               []Provider `json:"providers"`
 }
 
 type storedSettings struct {
-	Theme            string           `json:"theme"`
-	ActiveProviderID string           `json:"activeProviderId"`
-	ActiveModel      string           `json:"activeModel"`
-	SystemPrompt     string           `json:"systemPrompt"`
-	Temperature      *float64         `json:"temperature"`
-	Providers        []storedProvider `json:"providers"`
+	Theme                   string           `json:"theme"`
+	ActiveProviderID        string           `json:"activeProviderId"`
+	ActiveModel             string           `json:"activeModel"`
+	SystemPrompt            string           `json:"systemPrompt"`
+	Temperature             *float64         `json:"temperature"`
+	AgentMode               string           `json:"agentMode,omitempty"`
+	WorkspacePath           string           `json:"workspacePath,omitempty"`
+	AutoApproveOrchestrator *bool            `json:"autoApproveOrchestrator,omitempty"`
+	MaxParallelBots         *int             `json:"maxParallelBots,omitempty"`
+	Providers               []storedProvider `json:"providers"`
+}
+
+// ToolStep records a workspace tool invocation shown inside assistant messages.
+type ToolStep struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+	Output  string `json:"output,omitempty"`
+	Status  string `json:"status"` // "running" | "done" | "error" | "denied"
 }
 
 type Attachment struct {
@@ -70,6 +87,7 @@ type ChatMessage struct {
 	Timestamp   int64                  `json:"timestamp,omitempty"`
 	Usage       map[string]interface{} `json:"usage,omitempty"`
 	Attachments []Attachment           `json:"attachments,omitempty"`
+	ToolSteps   []ToolStep             `json:"toolSteps,omitempty"`
 }
 
 type Conversation struct {
@@ -151,11 +169,15 @@ func newUUID() string {
 
 func DefaultSettings() Settings {
 	return Settings{
-		Theme:            "dark",
-		ActiveProviderID: "deepseek-official",
-		ActiveModel:      "deepseek-chat",
-		SystemPrompt:     "",
-		Temperature:      1.0,
+		Theme:                   "dark",
+		ActiveProviderID:        "deepseek-official",
+		ActiveModel:             "deepseek-chat",
+		SystemPrompt:            "",
+		Temperature:             1.0,
+		AgentMode:               "chat",
+		WorkspacePath:           "",
+		AutoApproveOrchestrator: false,
+		MaxParallelBots:         3,
 		Providers: []Provider{
 			{
 				ID:          "deepseek-official",
@@ -248,6 +270,19 @@ func (s *Store) loadSettingsUnlocked() Settings {
 	out.SystemPrompt = stored.SystemPrompt
 	if stored.Temperature != nil && !math.IsNaN(*stored.Temperature) && !math.IsInf(*stored.Temperature, 0) {
 		out.Temperature = math.Min(2.0, math.Max(0.0, *stored.Temperature))
+	}
+	switch strings.ToLower(strings.TrimSpace(stored.AgentMode)) {
+	case "plan", "ask", "auto":
+		out.AgentMode = strings.ToLower(strings.TrimSpace(stored.AgentMode))
+	default:
+		out.AgentMode = "chat"
+	}
+	out.WorkspacePath = strings.TrimSpace(stored.WorkspacePath)
+	if stored.AutoApproveOrchestrator != nil {
+		out.AutoApproveOrchestrator = *stored.AutoApproveOrchestrator
+	}
+	if stored.MaxParallelBots != nil && *stored.MaxParallelBots >= 1 {
+		out.MaxParallelBots = minInt(6, *stored.MaxParallelBots)
 	}
 
 	if len(stored.Providers) > 0 {
@@ -350,13 +385,30 @@ func (s *Store) SaveSettings(next Settings) (Settings, error) {
 		})
 	}
 
+	agentMode := strings.ToLower(strings.TrimSpace(next.AgentMode))
+	if agentMode != "plan" && agentMode != "ask" && agentMode != "auto" {
+		agentMode = "chat"
+	}
+	autoOrch := next.AutoApproveOrchestrator
+	maxBots := next.MaxParallelBots
+	if maxBots < 1 {
+		maxBots = 3
+	}
+	if maxBots > 6 {
+		maxBots = 6
+	}
+
 	toWrite := storedSettings{
-		Theme:            theme,
-		ActiveProviderID: strings.TrimSpace(next.ActiveProviderID),
-		ActiveModel:      strings.TrimSpace(next.ActiveModel),
-		SystemPrompt:     next.SystemPrompt,
-		Temperature:      &temp,
-		Providers:        storedProvs,
+		Theme:                   theme,
+		ActiveProviderID:        strings.TrimSpace(next.ActiveProviderID),
+		ActiveModel:             strings.TrimSpace(next.ActiveModel),
+		SystemPrompt:            next.SystemPrompt,
+		Temperature:             &temp,
+		AgentMode:               agentMode,
+		WorkspacePath:           strings.TrimSpace(next.WorkspacePath),
+		AutoApproveOrchestrator: &autoOrch,
+		MaxParallelBots:         &maxBots,
+		Providers:               storedProvs,
 	}
 
 	path := filepath.Join(s.dataDir, "settings.json")

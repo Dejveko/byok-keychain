@@ -53,6 +53,15 @@
           <div class="picker-group">
             <select id="providerSelect" class="select-pill" aria-label="Provider"></select>
             <select id="modelSelect" class="select-pill" aria-label="Model"></select>
+            <div class="workspace-pill" id="workspacePill">
+              <button class="ws-pick-btn" id="workspaceBtn" type="button" title="Select workspace folder for Plan/Ask/Auto modes">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span id="workspaceLabel">Workspace: None</span>
+              </button>
+              <button class="ws-clear-btn hidden" id="workspaceClearBtn" type="button" title="Clear workspace">×</button>
+            </div>
           </div>
         </div>
 
@@ -118,7 +127,13 @@
                   <div class="skills-checklist" id="skillsChecklist"></div>
                 </div>
               </div>
-              <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline</span>
+              <div class="mode-segmented" id="modeSelector" role="group" aria-label="Execution mode">
+                <button type="button" class="mode-seg active" data-mode="chat" title="Plain chat (zero overhead)">Chat</button>
+                <button type="button" class="mode-seg" data-mode="plan" title="Read-only planning mode">Plan</button>
+                <button type="button" class="mode-seg" data-mode="ask" title="Ask before writes or commands">Ask</button>
+                <button type="button" class="mode-seg" data-mode="auto" title="Auto-run workspace tools">Auto</button>
+              </div>
+              <span class="composer-hint" id="composerHint">Enter to send</span>
             </div>
             <div class="composer-right-tools">
               <button class="btn-send" id="sendBtn" type="button" aria-label="Send message">
