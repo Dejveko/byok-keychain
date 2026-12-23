@@ -5,7 +5,8 @@ const state = {
   conversations: [],
   activeConvId: null,
   activeStreamId: null,
-  streamingMsgIndex: -1
+  streamingMsgIndex: -1,
+  autoScroll: true
 };
 
 const PRESETS = {
@@ -37,6 +38,7 @@ const sidebarEl = $("sidebar");
 const historyListEl = $("historyList");
 const chatViewportEl = $("chatViewport");
 const chatThreadEl = $("chatThread");
+const scrollBottomBtnEl = $("scrollBottomBtn");
 const messageInputEl = $("messageInput");
 const sendBtnEl = $("sendBtn");
 const stopBtnEl = $("stopBtn");
@@ -58,6 +60,62 @@ const fetchStatusEl = $("fetchStatus");
 const systemPromptInputEl = $("systemPromptInput");
 const tempInputEl = $("tempInput");
 const tempValueEl = $("tempValue");
+
+// --- Sticky Scroll Management ---
+// Releases auto-scroll immediately when the user wheels or scrolls upward during generation,
+// and only updates the active streaming DOM row via requestAnimationFrame.
+
+let isProgrammaticScroll = false;
+let streamRenderRaf = 0;
+
+function isViewportNearBottom(threshold = 42) {
+  const distance = chatViewportEl.scrollHeight - chatViewportEl.scrollTop - chatViewportEl.clientHeight;
+  return distance <= threshold;
+}
+
+function updateScrollBottomButton() {
+  const show = !state.autoScroll && !isViewportNearBottom(42);
+  scrollBottomBtnEl.classList.toggle("hidden", !show);
+}
+
+function scrollToBottomFn(force = false) {
+  if (force) state.autoScroll = true;
+  if (!state.autoScroll) {
+    updateScrollBottomButton();
+    return;
+  }
+  isProgrammaticScroll = true;
+  chatViewportEl.scrollTop = chatViewportEl.scrollHeight;
+  scrollBottomBtnEl.classList.add("hidden");
+  requestAnimationFrame(() => {
+    isProgrammaticScroll = false;
+  });
+}
+
+chatViewportEl.addEventListener("wheel", (e) => {
+  if (e.deltaY < 0) {
+    state.autoScroll = false;
+    updateScrollBottomButton();
+  } else if (e.deltaY > 0 && isViewportNearBottom(36)) {
+    state.autoScroll = true;
+    updateScrollBottomButton();
+  }
+}, { passive: true });
+
+chatViewportEl.addEventListener("touchmove", () => {
+  if (!isViewportNearBottom(42)) {
+    state.autoScroll = false;
+    updateScrollBottomButton();
+  }
+}, { passive: true });
+
+chatViewportEl.addEventListener("scroll", () => {
+  if (isProgrammaticScroll) return;
+  state.autoScroll = isViewportNearBottom(36);
+  updateScrollBottomButton();
+}, { passive: true });
+
+scrollBottomBtnEl.addEventListener("click", () => scrollToBottomFn(true));
 
 // --- Markdown & Think Parsing ---
 
@@ -392,7 +450,9 @@ function renderChat(scrollToBottom = true) {
   });
 
   if (scrollToBottom) {
-    chatViewportEl.scrollTop = chatViewportEl.scrollHeight;
+    scrollToBottomFn(true);
+  } else {
+    updateScrollBottomButton();
   }
 }
 
@@ -502,6 +562,75 @@ async function sendMessage() {
   }
 }
 
+// Update only the active streaming message row instead of rebuilding the full chat thread DOM.
+function updateStreamingMessageDOM(finalize = false) {
+  const conv = getActiveConversation();
+  if (!conv) return;
+  const idx = state.streamingMsgIndex;
+  const msg = conv.messages[idx];
+  if (!msg) return;
+
+  const row = chatThreadEl.querySelector(`.msg-row[data-index="${idx}"]`);
+  if (!row) {
+    renderChat(false);
+    scrollToBottomFn(false);
+    return;
+  }
+
+  const bubble = row.querySelector(".msg-bubble");
+  if (!bubble) return;
+
+  if (msg.error) {
+    bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
+  } else {
+    const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
+    let details = bubble.querySelector("details.think-box");
+    if (reasoning) {
+      if (!details) {
+        details = document.createElement("details");
+        details.className = "think-box";
+        details.open = !content;
+        const summary = document.createElement("summary");
+        summary.textContent = "Thinking";
+        summary.addEventListener("click", () => { details.dataset.userToggled = "1"; });
+        const thinkBody = document.createElement("div");
+        thinkBody.className = "think-content";
+        details.appendChild(summary);
+        details.appendChild(thinkBody);
+        bubble.insertBefore(details, bubble.firstChild);
+      }
+      const thinkBody = details.querySelector(".think-content");
+      if (thinkBody && thinkBody.textContent !== reasoning) {
+        thinkBody.textContent = reasoning;
+      }
+      if (!details.dataset.userToggled) {
+        details.open = !content;
+      }
+    }
+
+    let mdDiv = bubble.querySelector(".md-content");
+    if (!mdDiv) {
+      mdDiv = document.createElement("div");
+      mdDiv.className = "md-content";
+      bubble.appendChild(mdDiv);
+    }
+    mdDiv.innerHTML = content ? renderMarkdown(content) : (!finalize ? '<span class="muted">...</span>' : "");
+  }
+
+  if (finalize) {
+    renderChat(false);
+  }
+  scrollToBottomFn(false);
+}
+
+function scheduleStreamingDOMUpdate() {
+  if (streamRenderRaf) return;
+  streamRenderRaf = requestAnimationFrame(() => {
+    streamRenderRaf = 0;
+    updateStreamingMessageDOM(false);
+  });
+}
+
 function handleStreamChunk({ streamId, contentDelta, reasoningDelta }) {
   if (streamId !== state.activeStreamId) return;
   const conv = getActiveConversation();
@@ -512,11 +641,15 @@ function handleStreamChunk({ streamId, contentDelta, reasoningDelta }) {
   if (reasoningDelta) msg.reasoning = (msg.reasoning || "") + reasoningDelta;
   if (contentDelta) msg.content = (msg.content || "") + contentDelta;
 
-  renderChat(true);
+  scheduleStreamingDOMUpdate();
 }
 
 async function handleStreamDone({ streamId, usage }) {
   if (streamId !== state.activeStreamId) return;
+  if (streamRenderRaf) {
+    cancelAnimationFrame(streamRenderRaf);
+    streamRenderRaf = 0;
+  }
   const conv = getActiveConversation();
   if (conv && conv.messages[state.streamingMsgIndex]) {
     conv.messages[state.streamingMsgIndex].usage = usage || null;
@@ -527,12 +660,17 @@ async function handleStreamDone({ streamId, usage }) {
   state.streamingMsgIndex = -1;
   setStreamingUI(false);
   renderHistory();
-  renderChat(true);
+  renderChat(false);
+  scrollToBottomFn(false);
   messageInputEl.focus();
 }
 
 async function handleStreamError({ streamId, error }) {
   if (streamId !== state.activeStreamId) return;
+  if (streamRenderRaf) {
+    cancelAnimationFrame(streamRenderRaf);
+    streamRenderRaf = 0;
+  }
   const conv = getActiveConversation();
   if (conv && conv.messages[state.streamingMsgIndex]) {
     conv.messages[state.streamingMsgIndex].error = error || "Request failed.";
@@ -542,7 +680,8 @@ async function handleStreamError({ streamId, error }) {
   state.activeStreamId = null;
   state.streamingMsgIndex = -1;
   setStreamingUI(false);
-  renderChat(true);
+  renderChat(false);
+  scrollToBottomFn(false);
 }
 
 // --- Settings Modal ---

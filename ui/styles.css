@@ -356,11 +356,45 @@ button {
   color: var(--text-primary);
 }
 
-/* Chat Viewport */
+/* Chat Viewport & Scroll Button */
+.viewport-container {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-viewport {
   flex: 1;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 24px 20px 16px;
+}
+
+.scroll-bottom-btn {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: var(--shadow-composer);
+  z-index: 15;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.scroll-bottom-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
 }
 
 .chat-thread {

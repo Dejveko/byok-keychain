@@ -61,9 +61,18 @@
         </div>
       </header>
 
-      <section class="chat-viewport" id="chatViewport">
-        <div class="chat-thread" id="chatThread"></div>
-      </section>
+      <div class="viewport-container">
+        <section class="chat-viewport" id="chatViewport">
+          <div class="chat-thread" id="chatThread"></div>
+        </section>
+
+        <button class="scroll-bottom-btn hidden" id="scrollBottomBtn" type="button" title="Jump to latest" aria-label="Scroll to bottom">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M19 12l-7 7-7-7"/>
+          </svg>
+          <span>Latest</span>
+        </button>
+      </div>
 
       <footer class="composer-wrap">
         <div class="composer-box">
