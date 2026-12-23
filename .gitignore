@@ -1,6 +1,7 @@
-node_modules/
 dist/
+node_modules/
 *.exe
+*.syso
 *.log
 .DS_Store
 Thumbs.db
