@@ -186,6 +186,18 @@ func inferDefaultImages(baseURL string) bool {
 		strings.Contains(lower, "generativelanguage.googleapis.com")
 }
 
+// writeBytesAtomic writes raw bytes to a sibling .tmp file and renames it into place.
+func writeBytesAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // writeJSONAtomic writes to a sibling .tmp file and renames it into place to avoid partial writes.
 func writeJSONAtomic(path string, v interface{}) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

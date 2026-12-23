@@ -67,6 +67,7 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 	mux.HandleFunc("/api/settings", s.requireAuth(s.handleSettings))
 	mux.HandleFunc("/api/providers/models", s.requireAuth(s.handleFetchModels))
 	mux.HandleFunc("/api/conversations", s.requireAuth(s.handleConversations))
+	mux.HandleFunc("/api/conversations/export", s.requireAuth(s.handleExportConversation))
 	mux.HandleFunc("/api/chat/send", s.requireAuth(s.handleChatSend))
 	mux.HandleFunc("/api/chat/stop", s.requireAuth(s.handleChatStop))
 	mux.HandleFunc("/api/external", s.requireAuth(s.handleOpenExternal))
@@ -394,6 +395,92 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
+}
+
+func (s *Server) handleExportConversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	var req struct {
+		ID     string `json:"id"`
+		Format string `json:"format"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid export request")
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format != "md" && format != "json" && format != "html" {
+		format = "md"
+	}
+
+	var found *Conversation
+	list := s.store.ListConversations()
+	for i := range list {
+		if list[i].ID == req.ID {
+			found = &list[i]
+			break
+		}
+	}
+	if found == nil {
+		writeError(w, http.StatusNotFound, "Conversation not found")
+		return
+	}
+
+	var content []byte
+	var filterLabel, filterPattern, mimeType string
+	switch format {
+	case "json":
+		raw, err := FormatConversationJSON(*found)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		content = raw
+		filterLabel, filterPattern, mimeType = "JSON Files (*.json)", "*.json", "application/json"
+	case "html":
+		settings := s.store.LoadSettings()
+		content = []byte(FormatConversationHTML(*found, settings.Theme))
+		filterLabel, filterPattern, mimeType = "HTML Files (*.html)", "*.html", "text/html"
+	default:
+		content = []byte(FormatConversationMarkdown(*found))
+		filterLabel, filterPattern, mimeType = "Markdown Files (*.md)", "*.md", "text/markdown"
+	}
+
+	filename := SafeExportFilename(found.Title, format)
+	chosen, cancelled, err := SaveFileDialog(filename, filterLabel, filterPattern)
+	if cancelled {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"saved": false, "cancelled": true})
+		return
+	}
+	if errors.Is(err, errDialogUnavailable) {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"saved":           false,
+			"filename":        filename,
+			"mimeType":        mimeType,
+			"fallbackContent": string(content),
+		})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if err := osWriteFile(chosen, content); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"saved":    true,
+		"path":     chosen,
+		"filename": filepath.Base(chosen),
+	})
+}
+
+func osWriteFile(path string, data []byte) error {
+	return writeBytesAtomic(path, data)
 }
 
 func (s *Server) handleOpenExternal(w http.ResponseWriter, r *http.Request) {

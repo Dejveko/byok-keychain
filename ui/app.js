@@ -63,6 +63,8 @@ const providerSelectEl = $("providerSelect");
 const modelSelectEl = $("modelSelect");
 const attachCapBadgeEl = $("attachCapBadge");
 const systemPromptBadgeEl = $("systemPromptBadge");
+const exportBtnEl = $("exportBtn");
+const exportMenuEl = $("exportMenu");
 const keyStatusDotEl = $("keyStatusDot");
 const themeIconEl = $("themeIcon");
 const themeLabelEl = $("themeLabel");
@@ -871,7 +873,57 @@ function renderTopbar() {
 
   const hasSys = Boolean(state.settings.systemPrompt && state.settings.systemPrompt.trim());
   systemPromptBadgeEl.textContent = hasSys ? "Custom system prompt" : "Raw · 0 sys tokens";
+  updateExportButtonState();
   updateAttachmentControls();
+}
+
+function updateExportButtonState() {
+  const conv = getActiveConversation();
+  const hasMsgs = Boolean(conv && conv.messages && conv.messages.length > 0);
+  exportBtnEl.classList.toggle("hidden", !hasMsgs);
+  if (!hasMsgs) exportMenuEl.classList.add("hidden");
+}
+
+let toastTimer = 0;
+function showToast(msg) {
+  let el = document.getElementById("appToast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "appToast";
+    el.className = "toast-banner";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+}
+
+// Export a conversation through the native Save As dialog, falling back to a Blob download.
+async function exportConversationById(convId, format) {
+  if (!convId) return;
+  try {
+    const res = await window.api.exportConversation(convId, format);
+    if (res.cancelled) return;
+    if (res.saved) {
+      showToast(`Exported ${res.filename}`);
+      return;
+    }
+    if (typeof res.fallbackContent === "string") {
+      const blob = new Blob([res.fallbackContent], { type: res.mimeType || "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename || `conversation.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${a.download}`);
+    }
+  } catch (err) {
+    showToast(`Export failed: ${err.message || err}`);
+  }
 }
 
 function renderHistory() {
@@ -893,6 +945,15 @@ function renderHistory() {
     const actions = document.createElement("div");
     actions.className = "history-actions";
 
+    const expBtn = document.createElement("button");
+    expBtn.className = "history-act-btn";
+    expBtn.title = "Export Markdown";
+    expBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
+    expBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      exportConversationById(conv.id, "md");
+    });
+
     const renameBtn = document.createElement("button");
     renameBtn.className = "history-act-btn";
     renameBtn.title = "Rename";
@@ -911,6 +972,7 @@ function renderHistory() {
       deleteConversation(conv.id);
     });
 
+    actions.appendChild(expBtn);
     actions.appendChild(renameBtn);
     actions.appendChild(delBtn);
     item.appendChild(title);
@@ -1144,6 +1206,7 @@ function renderChat(forceBottom = false) {
     const cta = $("openKeysCta");
     if (cta) cta.addEventListener("click", openSettingsModal);
     scrollBottomBtnEl.classList.add("hidden");
+    updateExportButtonState();
     return;
   }
 
@@ -1156,6 +1219,7 @@ function renderChat(forceBottom = false) {
   } else {
     updateScrollBottomButton();
   }
+  updateExportButtonState();
 }
 
 function setStreamingUI(isStreaming) {
@@ -1438,6 +1502,21 @@ function autoResizeInput() {
 
 $("newChatBtn").addEventListener("click", createNewChat);
 $("toggleSidebarBtn").addEventListener("click", () => sidebarEl.classList.toggle("collapsed"));
+exportBtnEl.addEventListener("click", (e) => {
+  e.stopPropagation();
+  exportMenuEl.classList.toggle("hidden");
+});
+exportMenuEl.querySelectorAll("[data-export-fmt]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    exportMenuEl.classList.add("hidden");
+    exportConversationById(state.activeConvId, btn.dataset.exportFmt);
+  });
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#exportMenuWrap")) {
+    exportMenuEl.classList.add("hidden");
+  }
+});
 $("settingsBtn").addEventListener("click", openSettingsModal);
 $("closeSettingsBtn").addEventListener("click", closeSettingsModal);
 $("cancelSettingsBtn").addEventListener("click", closeSettingsModal);
