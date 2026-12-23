@@ -60,6 +60,10 @@
     clearAllConversations: () => apiRequest("/api/conversations?all=1", "DELETE"),
     exportConversation: (id, format) => apiRequest("/api/conversations/export", "POST", { id, format }),
 
+    listSkills: () => apiRequest("/api/skills"),
+    saveSkill: (skill) => apiRequest("/api/skills", "POST", skill),
+    deleteSkill: (id) => apiRequest(`/api/skills?id=${encodeURIComponent(id)}`, "DELETE"),
+
     sendChat: (payload) => apiRequest("/api/chat/send", "POST", payload),
     stopChat: (streamId) => apiRequest("/api/chat/stop", "POST", { streamId }),
     openExternal: (url) => apiRequest("/api/external", "POST", { url }),
