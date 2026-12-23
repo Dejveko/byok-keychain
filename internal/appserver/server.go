@@ -68,6 +68,7 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 	mux.HandleFunc("/api/providers/models", s.requireAuth(s.handleFetchModels))
 	mux.HandleFunc("/api/conversations", s.requireAuth(s.handleConversations))
 	mux.HandleFunc("/api/conversations/export", s.requireAuth(s.handleExportConversation))
+	mux.HandleFunc("/api/skills", s.requireAuth(s.handleSkills))
 	mux.HandleFunc("/api/chat/send", s.requireAuth(s.handleChatSend))
 	mux.HandleFunc("/api/chat/stop", s.requireAuth(s.handleChatStop))
 	mux.HandleFunc("/api/external", s.requireAuth(s.handleOpenExternal))
@@ -483,6 +484,39 @@ func osWriteFile(path string, data []byte) error {
 	return writeBytesAtomic(path, data)
 }
 
+func (s *Server) handleSkills(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		skills, err := s.store.ListSkills()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, skills)
+	case http.MethodPost:
+		var sk Skill
+		if err := json.NewDecoder(r.Body).Decode(&sk); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid skill payload")
+			return
+		}
+		saved, err := s.store.SaveSkill(sk)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, saved)
+	case http.MethodDelete:
+		id := r.URL.Query().Get("id")
+		if err := s.store.DeleteSkill(id); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, true)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+	}
+}
+
 func (s *Server) handleOpenExternal(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -520,6 +554,7 @@ type chatSendPayload struct {
 	ProviderID string        `json:"providerId"`
 	Model      string        `json:"model"`
 	Messages   []ChatMessage `json:"messages"`
+	SkillIDs   []string      `json:"skillIds,omitempty"`
 }
 
 // BuildAPIMessages converts stored chat history into the OpenAI Chat Completions wire format.
@@ -661,7 +696,9 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiMsgs := BuildAPIMessages(settings.SystemPrompt, payload.Messages)
+	activeSkills := s.store.GetSkillsByIDs(payload.SkillIDs)
+	sysPrompt := composeSystemPrompt(settings.SystemPrompt, activeSkills)
+	apiMsgs := BuildAPIMessages(sysPrompt, payload.Messages)
 	reqBody := map[string]interface{}{
 		"model":    payload.Model,
 		"messages": apiMsgs,

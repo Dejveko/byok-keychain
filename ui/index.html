@@ -103,6 +103,21 @@
                 </svg>
                 <span id="attachBtnLabel">Attach</span>
               </button>
+              <div class="skills-popover-wrap" id="skillsPopoverWrap">
+                <button class="btn-attach" id="skillsBtn" type="button" title="Toggle reusable skills">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+                  </svg>
+                  <span id="skillsBtnLabel">Skills</span>
+                </button>
+                <div class="popover-panel hidden" id="skillsPopover">
+                  <div class="popover-head">
+                    <span>Active Skills</span>
+                    <button class="btn-link" type="button" id="manageSkillsBtn">Manage…</button>
+                  </div>
+                  <div class="skills-checklist" id="skillsChecklist"></div>
+                </div>
+              </div>
               <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline</span>
             </div>
             <div class="composer-right-tools">
@@ -132,6 +147,63 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Skills Manager Modal -->
+  <div class="modal-backdrop hidden" id="skillsModal" role="dialog" aria-modal="true" aria-labelledby="skillsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="skillsTitle">Skills Library</h2>
+        <button class="btn-icon" id="closeSkillsBtn" type="button" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-col-list">
+          <div class="col-head">
+            <span>Saved Skills</span>
+            <button class="btn-small" id="newSkillBtn" type="button">+ New</button>
+          </div>
+          <div class="provider-list" id="skillsManagerList"></div>
+        </div>
+        <div class="modal-col-form">
+          <div class="form-section">
+            <div class="form-row">
+              <label for="skillNameInput">Name</label>
+              <input type="text" id="skillNameInput" placeholder="e.g. Code Reviewer" />
+            </div>
+            <div class="form-row">
+              <label for="skillDescInput">Short Description</label>
+              <input type="text" id="skillDescInput" placeholder="What this skill focuses on" />
+            </div>
+            <div class="form-row">
+              <label for="skillModeInput">Suggested Mode</label>
+              <select id="skillModeInput" class="select-pill">
+                <option value="">Any mode</option>
+                <option value="chat">Chat</option>
+                <option value="plan">Plan</option>
+                <option value="ask">Ask</option>
+                <option value="auto">Auto</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="skillPromptInput">Instructions</label>
+              <textarea id="skillPromptInput" rows="7" placeholder="Instructions injected only when this skill is toggled on..."></textarea>
+            </div>
+            <div class="fetch-status" id="skillStatus"></div>
+            <div class="form-actions-inline">
+              <button class="btn-danger-ghost" type="button" id="deleteSkillBtn">Delete Skill</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" type="button" id="cancelSkillBtn">Close</button>
+        <button class="btn-primary" type="button" id="saveSkillBtn">Save Skill</button>
+      </div>
+    </div>
   </div>
 
   <!-- Image Lightbox Modal -->

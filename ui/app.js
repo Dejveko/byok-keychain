@@ -7,7 +7,10 @@ const state = {
   activeStreamId: null,
   streamingMsgIndex: -1,
   autoScroll: true,
-  pendingAttachments: []
+  pendingAttachments: [],
+  skills: [],
+  activeSkillIds: [],
+  editingSkillId: null
 };
 
 const PRESETS = {
@@ -65,6 +68,17 @@ const attachCapBadgeEl = $("attachCapBadge");
 const systemPromptBadgeEl = $("systemPromptBadge");
 const exportBtnEl = $("exportBtn");
 const exportMenuEl = $("exportMenu");
+const skillsBtnEl = $("skillsBtn");
+const skillsBtnLabelEl = $("skillsBtnLabel");
+const skillsPopoverEl = $("skillsPopover");
+const skillsChecklistEl = $("skillsChecklist");
+const skillsModalEl = $("skillsModal");
+const skillsManagerListEl = $("skillsManagerList");
+const skillNameInputEl = $("skillNameInput");
+const skillDescInputEl = $("skillDescInput");
+const skillModeInputEl = $("skillModeInput");
+const skillPromptInputEl = $("skillPromptInput");
+const skillStatusEl = $("skillStatus");
 const keyStatusDotEl = $("keyStatusDot");
 const themeIconEl = $("themeIcon");
 const themeLabelEl = $("themeLabel");
@@ -871,10 +885,100 @@ function renderTopbar() {
     messageInputEl.placeholder = `Message ${modelSelectEl.value}...`;
   }
 
-  const hasSys = Boolean(state.settings.systemPrompt && state.settings.systemPrompt.trim());
-  systemPromptBadgeEl.textContent = hasSys ? "Custom system prompt" : "Raw · 0 sys tokens";
+  updatePromptBadge();
   updateExportButtonState();
   updateAttachmentControls();
+}
+
+function updatePromptBadge() {
+  const hasSys = Boolean(state.settings?.systemPrompt && state.settings.systemPrompt.trim());
+  const activeCount = state.activeSkillIds.length;
+  if (activeCount > 0) {
+    systemPromptBadgeEl.textContent = hasSys
+      ? `Custom + ${activeCount} skill${activeCount > 1 ? "s" : ""}`
+      : `${activeCount} skill${activeCount > 1 ? "s" : ""} active`;
+  } else {
+    systemPromptBadgeEl.textContent = hasSys ? "Custom system prompt" : "Raw · 0 sys tokens";
+  }
+  skillsBtnEl.classList.toggle("has-active", activeCount > 0);
+  skillsBtnLabelEl.textContent = activeCount > 0 ? `Skills (${activeCount})` : "Skills";
+}
+
+function renderSkillsChecklist() {
+  skillsChecklistEl.innerHTML = "";
+  if (state.skills.length === 0) {
+    skillsChecklistEl.innerHTML = '<div class="history-empty">No skills saved</div>';
+    return;
+  }
+  for (const sk of state.skills) {
+    const label = document.createElement("label");
+    label.className = "skill-check-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = state.activeSkillIds.includes(sk.id);
+    cb.addEventListener("change", () => {
+      if (cb.checked) {
+        if (!state.activeSkillIds.includes(sk.id)) state.activeSkillIds.push(sk.id);
+      } else {
+        state.activeSkillIds = state.activeSkillIds.filter((x) => x !== sk.id);
+      }
+      updatePromptBadge();
+    });
+    const meta = document.createElement("div");
+    meta.className = "skill-check-meta";
+    meta.innerHTML = `<span class="skill-check-name">${escapeHtml(sk.name)}</span><span class="skill-check-desc">${escapeHtml(sk.description || "")}</span>`;
+    label.appendChild(cb);
+    label.appendChild(meta);
+    skillsChecklistEl.appendChild(label);
+  }
+}
+
+function openSkillsModal() {
+  skillsPopoverEl.classList.add("hidden");
+  skillStatusEl.textContent = "";
+  skillStatusEl.className = "fetch-status";
+  if (!state.editingSkillId && state.skills.length > 0) {
+    state.editingSkillId = state.skills[0].id;
+  }
+  renderSkillsManagerList();
+  loadSkillIntoForm();
+  skillsModalEl.classList.remove("hidden");
+}
+
+function closeSkillsModal() {
+  skillsModalEl.classList.add("hidden");
+}
+
+function renderSkillsManagerList() {
+  skillsManagerListEl.innerHTML = "";
+  for (const sk of state.skills) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `provider-item${sk.id === state.editingSkillId ? " active" : ""}`;
+    btn.innerHTML = `<span class="history-title">${escapeHtml(sk.name)}</span>`;
+    btn.addEventListener("click", () => {
+      state.editingSkillId = sk.id;
+      skillStatusEl.textContent = "";
+      renderSkillsManagerList();
+      loadSkillIntoForm();
+    });
+    skillsManagerListEl.appendChild(btn);
+  }
+}
+
+function loadSkillIntoForm() {
+  const sk = state.skills.find((x) => x.id === state.editingSkillId);
+  if (!sk) {
+    skillNameInputEl.value = "";
+    skillDescInputEl.value = "";
+    skillModeInputEl.value = "";
+    skillPromptInputEl.value = "";
+    return;
+  }
+  skillNameInputEl.value = sk.name || "";
+  skillDescInputEl.value = sk.description || "";
+  skillModeInputEl.value = sk.defaultMode || "";
+  skillPromptInputEl.value = sk.prompt || "";
 }
 
 function updateExportButtonState() {
@@ -1333,12 +1437,16 @@ async function sendMessage() {
   }));
 
   try {
-    await window.api.sendChat({
+    const chatPayload = {
       streamId,
       providerId: provider.id,
       model: state.settings.activeModel,
       messages: historyToSend
-    });
+    };
+    if (state.activeSkillIds.length > 0) {
+      chatPayload.skillIds = [...state.activeSkillIds];
+    }
+    await window.api.sendChat(chatPayload);
   } catch (err) {
     handleStreamError({ streamId, error: err.message || String(err) });
   }
@@ -1515,6 +1623,72 @@ exportMenuEl.querySelectorAll("[data-export-fmt]").forEach((btn) => {
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#exportMenuWrap")) {
     exportMenuEl.classList.add("hidden");
+  }
+  if (!e.target.closest("#skillsPopoverWrap")) {
+    skillsPopoverEl.classList.add("hidden");
+  }
+});
+skillsBtnEl.addEventListener("click", (e) => {
+  e.stopPropagation();
+  renderSkillsChecklist();
+  skillsPopoverEl.classList.toggle("hidden");
+});
+$("manageSkillsBtn").addEventListener("click", openSkillsModal);
+$("closeSkillsBtn").addEventListener("click", closeSkillsModal);
+$("cancelSkillBtn").addEventListener("click", closeSkillsModal);
+skillsModalEl.addEventListener("click", (e) => {
+  if (e.target === skillsModalEl) closeSkillsModal();
+});
+$("newSkillBtn").addEventListener("click", () => {
+  state.editingSkillId = null;
+  skillStatusEl.textContent = "";
+  renderSkillsManagerList();
+  loadSkillIntoForm();
+  skillNameInputEl.focus();
+});
+$("saveSkillBtn").addEventListener("click", async () => {
+  const name = skillNameInputEl.value.trim();
+  if (!name) {
+    skillStatusEl.textContent = "Skill name is required.";
+    skillStatusEl.className = "fetch-status err";
+    return;
+  }
+  try {
+    const saved = await window.api.saveSkill({
+      id: state.editingSkillId || "",
+      name,
+      description: skillDescInputEl.value.trim(),
+      defaultMode: skillModeInputEl.value,
+      prompt: skillPromptInputEl.value
+    });
+    state.skills = await window.api.listSkills();
+    state.editingSkillId = saved.id;
+    renderSkillsManagerList();
+    renderSkillsChecklist();
+    updatePromptBadge();
+    skillStatusEl.textContent = `Saved "${saved.name}".`;
+    skillStatusEl.className = "fetch-status ok";
+  } catch (err) {
+    skillStatusEl.textContent = err.message || "Failed to save skill.";
+    skillStatusEl.className = "fetch-status err";
+  }
+});
+$("deleteSkillBtn").addEventListener("click", async () => {
+  if (!state.editingSkillId) return;
+  try {
+    await window.api.deleteSkill(state.editingSkillId);
+    state.activeSkillIds = state.activeSkillIds.filter((x) => x !== state.editingSkillId);
+    state.skills = await window.api.listSkills();
+    state.editingSkillId = state.skills[0]?.id || null;
+    renderSkillsManagerList();
+    renderSkillsChecklist();
+    loadSkillIntoForm();
+    updatePromptBadge();
+    skillStatusEl.textContent = "Skill deleted.";
+    skillStatusEl.className = "fetch-status";
+  } catch (err) {
+    skillStatusEl.textContent = err.message || "Failed to delete skill.";
+    skillStatusEl.className = "fetch-status err";
   }
 });
 $("settingsBtn").addEventListener("click", openSettingsModal);
@@ -1746,6 +1920,10 @@ window.addEventListener("keydown", (e) => {
       closeSettingsModal();
       return;
     }
+    if (!skillsModalEl.classList.contains("hidden")) {
+      closeSkillsModal();
+      return;
+    }
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
     e.preventDefault();
@@ -1762,10 +1940,12 @@ window.addEventListener("keydown", (e) => {
 async function init() {
   state.settings = await window.api.getSettings();
   state.conversations = await window.api.listConversations();
+  state.skills = await window.api.listSkills().catch(() => []);
   state.activeConvId = state.conversations[0]?.id || null;
 
   applyTheme(state.settings.theme);
   renderTopbar();
+  renderSkillsChecklist();
   renderHistory();
   renderChat(true);
 
