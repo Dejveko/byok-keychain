@@ -59,6 +59,14 @@
         <div class="topbar-right">
           <span class="mode-badge hidden" id="attachCapBadge" title="Attachments enabled for this provider"></span>
           <span class="mode-badge" id="systemPromptBadge" title="Click API Keys & Settings to edit">Raw · 0 sys tokens</span>
+          <div class="export-menu-wrap" id="exportMenuWrap">
+            <button class="btn-small hidden" id="exportBtn" type="button" title="Export active conversation">Export ▾</button>
+            <div class="dropdown-menu hidden" id="exportMenu">
+              <button type="button" data-export-fmt="md">Markdown (.md)</button>
+              <button type="button" data-export-fmt="html">HTML (.html)</button>
+              <button type="button" data-export-fmt="json">JSON (.json)</button>
+            </div>
+          </div>
         </div>
       </header>
 

@@ -58,6 +58,7 @@
     saveConversation: (conv) => apiRequest("/api/conversations", "POST", conv),
     deleteConversation: (id) => apiRequest(`/api/conversations?id=${encodeURIComponent(id)}`, "DELETE"),
     clearAllConversations: () => apiRequest("/api/conversations?all=1", "DELETE"),
+    exportConversation: (id, format) => apiRequest("/api/conversations/export", "POST", { id, format }),
 
     sendChat: (payload) => apiRequest("/api/chat/send", "POST", payload),
     stopChat: (streamId) => apiRequest("/api/chat/stop", "POST", { streamId }),
