@@ -53,7 +53,7 @@
           <div class="picker-group">
             <select id="providerSelect" class="select-pill" aria-label="Provider"></select>
             <select id="modelSelect" class="select-pill" aria-label="Model"></select>
-            <div class="workspace-pill hidden" id="workspacePill">
+            <div class="workspace-pill agent-control is-collapsed" id="workspacePill">
               <button class="ws-pick-btn" id="workspaceBtn" type="button" title="Select workspace folder for Plan/Ask/Auto modes">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -66,7 +66,8 @@
         </div>
 
         <div class="topbar-center">
-          <div class="view-switcher" id="viewSwitcher" role="tablist" aria-label="Mode">
+          <div class="view-switcher" id="viewSwitcher" data-active="chat" role="tablist" aria-label="Mode">
+            <span class="view-pill-slider" aria-hidden="true"></span>
             <button type="button" class="view-tab active" data-view="chat" role="tab" aria-selected="true">Chat</button>
             <button type="button" class="view-tab" data-view="agent" role="tab" aria-selected="false">Agent</button>
           </div>
@@ -119,7 +120,7 @@
                 </svg>
                 <span id="attachBtnLabel">Attach</span>
               </button>
-              <div class="skills-popover-wrap hidden" id="skillsPopoverWrap">
+              <div class="skills-popover-wrap agent-control is-collapsed" id="skillsPopoverWrap">
                 <button class="btn-attach" id="skillsBtn" type="button" title="Toggle reusable skills">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
@@ -134,12 +135,12 @@
                   <div class="skills-checklist" id="skillsChecklist"></div>
                 </div>
               </div>
-              <div class="mode-segmented hidden" id="modeSelector" role="group" aria-label="Agent execution mode">
+              <div class="mode-segmented agent-control is-collapsed" id="modeSelector" role="group" aria-label="Agent execution mode">
                 <button type="button" class="mode-seg" data-mode="plan" title="Read-only planning mode">Plan</button>
                 <button type="button" class="mode-seg active" data-mode="ask" title="Ask before writes or commands">Ask</button>
                 <button type="button" class="mode-seg" data-mode="auto" title="Auto-run workspace tools">Auto</button>
               </div>
-              <button class="btn-attach hidden" id="orchestrateBtn" type="button" title="Toggle multi-bot orchestrator">
+              <button class="btn-attach agent-control is-collapsed" id="orchestrateBtn" type="button" title="Toggle multi-bot orchestrator">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/>
                   <path d="M12 7.5v4M12 11.5L6.5 16.8M12 11.5l5.5 5.3"/>

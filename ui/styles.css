@@ -313,32 +313,94 @@ button {
 }
 
 .view-switcher {
-  display: inline-flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 3px;
-  gap: 2px;
+  min-width: 152px;
+}
+
+.view-pill-slider {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  height: calc(100% - 6px);
+  border-radius: 7px;
+  background: var(--bg-surface-hover);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.view-switcher[data-active="agent"] .view-pill-slider {
+  transform: translateX(100%);
 }
 
 .view-tab {
+  position: relative;
+  z-index: 1;
   padding: 4px 16px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-muted);
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: color 0.18s ease, transform 0.12s ease;
 }
 
 .view-tab:hover {
   color: var(--text-primary);
 }
 
+.view-tab:active {
+  transform: scale(0.96);
+}
+
 .view-tab.active {
-  background: var(--bg-surface-hover);
   color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+/* Smooth slide-reveal for Agent-only topbar and composer controls */
+.agent-control {
+  transition:
+    max-width 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease,
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    margin 0.24s ease,
+    padding 0.24s ease,
+    border-width 0.2s ease;
+  max-width: 240px;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.skills-popover-wrap.agent-control {
+  overflow: visible;
+}
+
+.workspace-pill.agent-control,
+.mode-segmented.agent-control,
+#orchestrateBtn.agent-control {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.agent-control.is-collapsed {
+  max-width: 0 !important;
+  opacity: 0;
+  transform: translateY(3px) scale(0.94);
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  margin-left: -4px;
+  margin-right: -4px;
+  border-color: transparent !important;
+  pointer-events: none;
+  overflow: hidden !important;
 }
 
 .topbar-right {

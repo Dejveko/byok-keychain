@@ -909,17 +909,18 @@ function renderTopbar() {
 
 function updateWorkspaceAndModeUI() {
   const isAgent = state.viewMode === "agent";
+  viewSwitcherEl.dataset.active = state.viewMode;
   viewSwitcherEl.querySelectorAll(".view-tab").forEach((tab) => {
     const active = tab.dataset.view === state.viewMode;
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", active ? "true" : "false");
   });
 
-  // Keep Chat view minimal; expose workspace, skills, agent modes, and orchestrator in Agent view.
-  workspacePillEl.classList.toggle("hidden", !isAgent);
-  skillsPopoverWrapEl.classList.toggle("hidden", !isAgent);
-  modeSelectorEl.classList.toggle("hidden", !isAgent);
-  orchestrateBtnEl.classList.toggle("hidden", !isAgent);
+  // Smoothly expand/collapse Agent-only controls without snapping layout.
+  workspacePillEl.classList.toggle("is-collapsed", !isAgent);
+  skillsPopoverWrapEl.classList.toggle("is-collapsed", !isAgent);
+  modeSelectorEl.classList.toggle("is-collapsed", !isAgent);
+  orchestrateBtnEl.classList.toggle("is-collapsed", !isAgent);
   if (!isAgent) {
     skillsPopoverEl.classList.add("hidden");
   }
