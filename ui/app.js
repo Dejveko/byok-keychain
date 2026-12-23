@@ -11,7 +11,10 @@ const state = {
   skills: [],
   activeSkillIds: [],
   editingSkillId: null,
-  activeApprovals: []
+  activeApprovals: [],
+  orchestrate: false,
+  orchPhase: "",
+  pendingOrchPlan: null
 };
 
 const PRESETS = {
@@ -70,6 +73,7 @@ const workspaceBtnEl = $("workspaceBtn");
 const workspaceLabelEl = $("workspaceLabel");
 const workspaceClearBtnEl = $("workspaceClearBtn");
 const modeSelectorEl = $("modeSelector");
+const orchestrateBtnEl = $("orchestrateBtn");
 const composerHintEl = $("composerHint");
 const attachCapBadgeEl = $("attachCapBadge");
 const systemPromptBadgeEl = $("systemPromptBadge");
@@ -106,6 +110,7 @@ const provAllowImagesEl = $("provAllowImages");
 const provAllowFilesEl = $("provAllowFiles");
 const fetchStatusEl = $("fetchStatus");
 const systemPromptInputEl = $("systemPromptInput");
+const autoApproveOrchInputEl = $("autoApproveOrchInput");
 const tempInputEl = $("tempInput");
 const tempValueEl = $("tempValue");
 
@@ -910,13 +915,121 @@ function updateWorkspaceAndModeUI() {
   modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
+  orchestrateBtnEl.classList.toggle("has-active", Boolean(state.orchestrate));
   const hints = {
     chat: "Enter to send · Plain chat",
     plan: ws ? "Plan mode · Read-only workspace" : "Plan mode · No folder attached",
     ask: ws ? "Ask mode · Confirms writes/cmds" : "Ask mode · No folder attached",
     auto: ws ? "Auto mode · Scoped to workspace" : "Auto mode · No folder attached"
   };
-  composerHintEl.textContent = hints[mode] || "Enter to send";
+  composerHintEl.textContent = state.orchestrate
+    ? `Orchestrator · Multi-bot (${mode})`
+    : hints[mode] || "Enter to send";
+}
+
+function buildOrchApprovalCardEl(pending) {
+  const { planId, plan } = pending;
+  const maxAllowed = Math.max(1, Math.min(6, (plan.roles || []).length || 6));
+  const defaultBots = Math.max(1, Math.min(maxAllowed, plan.recommendedBots || 2));
+
+  const card = document.createElement("div");
+  card.className = "orch-panel pending";
+  card.innerHTML = `<div class="orch-head"><span>Orchestrator Plan Approval</span><span class="orch-phase">${(plan.roles || []).length} roles</span></div><div class="orch-summary">${escapeHtml(plan.summary || "")}</div>`;
+
+  const rolesList = document.createElement("div");
+  rolesList.className = "orch-roles-list";
+  for (const r of plan.roles || []) {
+    const item = document.createElement("div");
+    item.className = "orch-role-item";
+    item.innerHTML = `<strong>${escapeHtml(r.role)}:</strong> ${escapeHtml(r.task)}`;
+    rolesList.appendChild(item);
+  }
+  card.appendChild(rolesList);
+
+  const controls = document.createElement("div");
+  controls.className = "orch-controls";
+  controls.innerHTML = `
+    <label class="orch-bot-count">
+      <span>Simultaneous bots:</span>
+      <input type="number" class="orch-bots-input" min="1" max="${maxAllowed}" value="${defaultBots}" />
+    </label>
+    <label class="orch-auto-check">
+      <input type="checkbox" class="orch-auto-input" />
+      <span>Don't ask again — run automatically</span>
+    </label>
+  `;
+  card.appendChild(controls);
+
+  const actions = document.createElement("div");
+  actions.className = "approval-actions";
+
+  const approveBtn = document.createElement("button");
+  approveBtn.type = "button";
+  approveBtn.className = "btn-primary";
+  approveBtn.textContent = "Approve & Run";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn-danger-ghost";
+  cancelBtn.textContent = "Cancel";
+
+  const sendDecision = async (approved) => {
+    approveBtn.disabled = cancelBtn.disabled = true;
+    const botsInput = card.querySelector(".orch-bots-input");
+    const autoInput = card.querySelector(".orch-auto-input");
+    const maxConcurrency = Math.max(1, Math.min(maxAllowed, Number(botsInput?.value) || defaultBots));
+    const autoApproveNext = Boolean(autoInput?.checked);
+
+    state.pendingOrchPlan = null;
+    if (approved && autoApproveNext) {
+      state.settings.autoApproveOrchestrator = true;
+      state.settings.maxParallelBots = maxConcurrency;
+    }
+    updateStreamingMessageDOM(false);
+    await window.api.approveOrchestratorPlan({
+      planId,
+      approved,
+      maxConcurrency,
+      autoApproveNext,
+      roles: plan.roles
+    });
+  };
+
+  approveBtn.addEventListener("click", () => sendDecision(true));
+  cancelBtn.addEventListener("click", () => sendDecision(false));
+  actions.appendChild(approveBtn);
+  actions.appendChild(cancelBtn);
+  card.appendChild(actions);
+  return card;
+}
+
+function buildOrchPanelEl(orch, phase = "") {
+  const panel = document.createElement("div");
+  panel.className = "orch-panel";
+  const label = phase === "planning"
+    ? "Analyzing task & assigning roles…"
+    : phase === "synthesizing"
+      ? "Synthesizing final answer…"
+      : `${orch.concurrency || 1} simultaneous bot${(orch.concurrency || 1) === 1 ? "" : "s"}`;
+
+  panel.innerHTML = `<div class="orch-head"><span>Orchestrator Team</span><span class="orch-phase">${escapeHtml(label)}</span></div>${orch.summary ? `<div class="orch-summary">${escapeHtml(orch.summary)}</div>` : ""}`;
+
+  if (Array.isArray(orch.workers) && orch.workers.length > 0) {
+    const wrap = document.createElement("div");
+    wrap.className = "orch-workers";
+    for (const w of orch.workers) {
+      const det = document.createElement("details");
+      det.className = "orch-worker-card";
+      if (w.status === "running" || w.status === "error") {
+        det.open = true;
+      }
+      const badgeCls = escapeHtml(w.status || "done");
+      det.innerHTML = `<summary><span class="step-badge ${badgeCls}">${badgeCls}</span><span>${escapeHtml(w.role)}</span></summary><div class="orch-worker-body">${escapeHtml(w.output || w.task || "")}</div>`;
+      wrap.appendChild(det);
+    }
+    panel.appendChild(wrap);
+  }
+  return panel;
 }
 
 function buildToolStepsEl(steps) {
@@ -1254,6 +1367,15 @@ function createMessageRow(msg, index) {
     if (msg.error) {
       bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
     } else {
+      if (isRowStreaming && state.pendingOrchPlan) {
+        const slot = document.createElement("div");
+        slot.className = "orch-approval-slot";
+        slot.appendChild(buildOrchApprovalCardEl(state.pendingOrchPlan));
+        bubble.appendChild(slot);
+      }
+      if (msg.orchestration || (isRowStreaming && state.orchPhase)) {
+        bubble.appendChild(buildOrchPanelEl(msg.orchestration || { summary: "", concurrency: 0, workers: [] }, isRowStreaming ? state.orchPhase : ""));
+      }
       if (Array.isArray(msg.toolSteps) && msg.toolSteps.length > 0) {
         bubble.appendChild(buildToolStepsEl(msg.toolSteps));
       }
@@ -1326,6 +1448,33 @@ function updateStreamingMessageDOM(finalize = false) {
   if (msg.error) {
     bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
   } else {
+    // Sync orchestrator approval card
+    const existingOrchAppr = bubble.querySelector(".orch-approval-slot");
+    if (!finalize && state.pendingOrchPlan) {
+      const slot = document.createElement("div");
+      slot.className = "orch-approval-slot";
+      slot.appendChild(buildOrchApprovalCardEl(state.pendingOrchPlan));
+      if (existingOrchAppr) existingOrchAppr.replaceWith(slot);
+      else bubble.insertBefore(slot, bubble.firstChild);
+    } else if (existingOrchAppr) {
+      existingOrchAppr.remove();
+    }
+
+    // Sync orchestrator live worker status panel
+    const existingOrch = bubble.querySelector(".orch-panel:not(.pending)");
+    const showOrch = Boolean(msg.orchestration || (!finalize && state.orchPhase));
+    if (showOrch) {
+      const panelEl = buildOrchPanelEl(msg.orchestration || { summary: "", concurrency: 0, workers: [] }, finalize ? "" : state.orchPhase);
+      if (existingOrch) existingOrch.replaceWith(panelEl);
+      else {
+        const apprRef = bubble.querySelector(".orch-approval-slot");
+        if (apprRef) apprRef.after(panelEl);
+        else bubble.insertBefore(panelEl, bubble.firstChild);
+      }
+    } else if (existingOrch) {
+      existingOrch.remove();
+    }
+
     // Sync tool step trace cards
     const existingSteps = bubble.querySelector(".tool-steps");
     if (Array.isArray(msg.toolSteps) && msg.toolSteps.length > 0) {
@@ -1555,6 +1704,9 @@ async function sendMessage() {
   state.activeStreamId = streamId;
   state.streamingMsgIndex = conv.messages.length - 1;
   state.autoScroll = true;
+  state.orchPhase = state.orchestrate ? "planning" : "";
+  state.pendingOrchPlan = null;
+  state.activeApprovals = [];
   setStreamingUI(true);
   renderHistory();
   renderChat(true);
@@ -1572,7 +1724,8 @@ async function sendMessage() {
       model: state.settings.activeModel,
       messages: historyToSend,
       mode: state.settings.agentMode || "chat",
-      workspacePath: state.settings.workspacePath || ""
+      workspacePath: state.settings.workspacePath || "",
+      orchestrate: Boolean(state.orchestrate)
     };
     if (state.activeSkillIds.length > 0) {
       chatPayload.skillIds = [...state.activeSkillIds];
@@ -1596,18 +1749,23 @@ function handleStreamChunk({ streamId, contentDelta, reasoningDelta }) {
   scheduleStreamingDOMUpdate();
 }
 
-async function handleStreamDone({ streamId, usage, toolSteps }) {
+async function handleStreamDone({ streamId, usage, toolSteps, orchestration }) {
   if (streamId !== state.activeStreamId) return;
   if (streamRenderRaf) {
     cancelAnimationFrame(streamRenderRaf);
     streamRenderRaf = 0;
   }
   state.activeApprovals = [];
+  state.pendingOrchPlan = null;
+  state.orchPhase = "";
   const conv = getActiveConversation();
   if (conv && conv.messages[state.streamingMsgIndex]) {
     conv.messages[state.streamingMsgIndex].usage = usage || null;
     if (Array.isArray(toolSteps) && toolSteps.length > 0) {
       conv.messages[state.streamingMsgIndex].toolSteps = toolSteps;
+    }
+    if (orchestration) {
+      conv.messages[state.streamingMsgIndex].orchestration = orchestration;
     }
     conv.updatedAt = Date.now();
     await window.api.saveConversation(conv);
@@ -1618,6 +1776,43 @@ async function handleStreamDone({ streamId, usage, toolSteps }) {
   setStreamingUI(false);
   renderHistory();
   messageInputEl.focus();
+}
+
+function handleOrchEvent(channel, data) {
+  if (data.streamId !== state.activeStreamId) return;
+  const conv = getActiveConversation();
+  const msg = conv?.messages?.[state.streamingMsgIndex];
+  if (!msg) return;
+
+  if (channel === "orch:status") {
+    state.orchPhase = data.phase || "";
+    updateStreamingMessageDOM(false);
+  } else if (channel === "orch:plan_ready") {
+    state.pendingOrchPlan = { planId: data.planId, plan: data.plan };
+    state.orchPhase = "";
+    updateStreamingMessageDOM(false);
+  } else if (channel === "orch:plan_started") {
+    state.pendingOrchPlan = null;
+    msg.orchestration = {
+      summary: data.plan?.summary || "",
+      concurrency: data.maxConcurrency || 1,
+      workers: (data.plan?.roles || []).map((r) => ({ id: r.id, role: r.role, task: r.task, output: "", status: "running" }))
+    };
+    state.orchPhase = "running";
+    updateStreamingMessageDOM(false);
+  } else if (channel === "orch:worker_update") {
+    if (!msg.orchestration) {
+      msg.orchestration = { summary: "", concurrency: 1, workers: [] };
+    }
+    let w = msg.orchestration.workers.find((x) => x.id === data.roleId);
+    if (!w) {
+      w = { id: data.roleId, role: data.role, task: data.task || "", output: "", status: data.status || "running" };
+      msg.orchestration.workers.push(w);
+    }
+    if (data.status) w.status = data.status;
+    if (data.contentDelta) w.output += data.contentDelta;
+    scheduleStreamingDOMUpdate();
+  }
 }
 
 function handleAgentStep({ streamId, step }) {
@@ -1647,6 +1842,9 @@ async function handleStreamError({ streamId, error }) {
     cancelAnimationFrame(streamRenderRaf);
     streamRenderRaf = 0;
   }
+  state.activeApprovals = [];
+  state.pendingOrchPlan = null;
+  state.orchPhase = "";
   const conv = getActiveConversation();
   if (conv && conv.messages[state.streamingMsgIndex]) {
     conv.messages[state.streamingMsgIndex].error = error || "Request failed.";
@@ -1665,6 +1863,7 @@ function openSettingsModal() {
   state.draftSettings = JSON.parse(JSON.stringify(state.settings));
   state.editingProviderId = state.draftSettings.activeProviderId || state.draftSettings.providers[0]?.id;
   systemPromptInputEl.value = state.draftSettings.systemPrompt || "";
+  autoApproveOrchInputEl.checked = Boolean(state.draftSettings.autoApproveOrchestrator);
   tempInputEl.value = state.draftSettings.temperature ?? 1.0;
   tempValueEl.textContent = Number(tempInputEl.value).toFixed(1);
   fetchStatusEl.textContent = "";
@@ -1794,6 +1993,10 @@ modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
     updateWorkspaceAndModeUI();
     state.settings = await window.api.saveSettings(state.settings);
   });
+});
+orchestrateBtnEl.addEventListener("click", () => {
+  state.orchestrate = !state.orchestrate;
+  updateWorkspaceAndModeUI();
 });
 exportBtnEl.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -2081,6 +2284,7 @@ $("clearHistoryBtn").addEventListener("click", async () => {
 $("saveSettingsBtn").addEventListener("click", async () => {
   syncFormToDraftProvider();
   state.draftSettings.systemPrompt = systemPromptInputEl.value;
+  state.draftSettings.autoApproveOrchestrator = Boolean(autoApproveOrchInputEl.checked);
   state.draftSettings.temperature = Number(tempInputEl.value);
   if (!state.draftSettings.providers.some((p) => p.id === state.draftSettings.activeProviderId)) {
     state.draftSettings.activeProviderId = state.draftSettings.providers[0].id;
@@ -2139,6 +2343,7 @@ async function init() {
   window.api.onChatError(handleStreamError);
   window.api.onAgentStep(handleAgentStep);
   window.api.onAgentApproval(handleAgentApproval);
+  window.api.onOrchEvent(handleOrchEvent);
 }
 
 init();

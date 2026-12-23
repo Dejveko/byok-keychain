@@ -86,8 +86,9 @@ type ChatMessage struct {
 	Error       string                 `json:"error,omitempty"`
 	Timestamp   int64                  `json:"timestamp,omitempty"`
 	Usage       map[string]interface{} `json:"usage,omitempty"`
-	Attachments []Attachment           `json:"attachments,omitempty"`
-	ToolSteps   []ToolStep             `json:"toolSteps,omitempty"`
+	Attachments   []Attachment         `json:"attachments,omitempty"`
+	ToolSteps     []ToolStep           `json:"toolSteps,omitempty"`
+	Orchestration *OrchestrationRecord `json:"orchestration,omitempty"`
 }
 
 type Conversation struct {

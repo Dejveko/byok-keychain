@@ -133,6 +133,13 @@
                 <button type="button" class="mode-seg" data-mode="ask" title="Ask before writes or commands">Ask</button>
                 <button type="button" class="mode-seg" data-mode="auto" title="Auto-run workspace tools">Auto</button>
               </div>
+              <button class="btn-attach" id="orchestrateBtn" type="button" title="Toggle multi-bot orchestrator">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/>
+                  <path d="M12 7.5v4M12 11.5L6.5 16.8M12 11.5l5.5 5.3"/>
+                </svg>
+                <span>Orchestrate</span>
+              </button>
               <span class="composer-hint" id="composerHint">Enter to send</span>
             </div>
             <div class="composer-right-tools">
@@ -323,6 +330,16 @@
             <div class="form-row">
               <label for="systemPromptInput">System Prompt <span class="muted">(leave blank for zero injected tokens)</span></label>
               <textarea id="systemPromptInput" rows="2" placeholder="Empty by default — nothing prepended to your messages."></textarea>
+            </div>
+
+            <div class="form-row">
+              <label class="cap-option" for="autoApproveOrchInput">
+                <input type="checkbox" id="autoApproveOrchInput" />
+                <div class="cap-option-text">
+                  <span class="cap-option-title">Auto-approve Orchestrator plans</span>
+                  <span class="cap-option-desc">Skip the role &amp; bot-count confirmation prompt and launch parallel bots automatically</span>
+                </div>
+              </label>
             </div>
 
             <div class="form-row-split">

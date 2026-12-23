@@ -46,6 +46,9 @@ type Server struct {
 	approvalsMu      sync.Mutex
 	pendingApprovals map[string]chan ToolApprovalDecision
 
+	orchMu           sync.Mutex
+	pendingOrchPlans map[string]chan OrchApprovalDecision
+
 	subsMu      sync.Mutex
 	subscribers map[chan sseEvent]struct{}
 }
@@ -62,6 +65,7 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 		onThemeChange:    onThemeChange,
 		activeStreams:    make(map[string]context.CancelFunc),
 		pendingApprovals: make(map[string]chan ToolApprovalDecision),
+		pendingOrchPlans: make(map[string]chan OrchApprovalDecision),
 		subscribers:      make(map[chan sseEvent]struct{}),
 	}
 
@@ -75,6 +79,7 @@ func NewServer(store *Store, uiFS fs.FS, onThemeChange func(string)) (*Server, e
 	mux.HandleFunc("/api/skills", s.requireAuth(s.handleSkills))
 	mux.HandleFunc("/api/workspace/pick", s.requireAuth(s.handleWorkspacePick))
 	mux.HandleFunc("/api/agent/approve", s.requireAuth(s.handleAgentApprove))
+	mux.HandleFunc("/api/orchestrator/approve", s.requireAuth(s.handleOrchApprove))
 	mux.HandleFunc("/api/chat/send", s.requireAuth(s.handleChatSend))
 	mux.HandleFunc("/api/chat/stop", s.requireAuth(s.handleChatStop))
 	mux.HandleFunc("/api/external", s.requireAuth(s.handleOpenExternal))
@@ -563,6 +568,7 @@ type chatSendPayload struct {
 	SkillIDs      []string      `json:"skillIds,omitempty"`
 	Mode          string        `json:"mode,omitempty"`
 	WorkspacePath string        `json:"workspacePath,omitempty"`
+	Orchestrate   bool          `json:"orchestrate,omitempty"`
 }
 
 // BuildAPIMessages converts stored chat history into the OpenAI Chat Completions wire format.
@@ -720,7 +726,10 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	s.activeStreams[payload.StreamID] = cancel
 	s.streamsMu.Unlock()
 
-	if mode == "chat" {
+	if payload.Orchestrate {
+		provCopy := *provider
+		go s.runOrchestrator(ctx, payload.StreamID, provCopy, payload.Model, sysPrompt, settings.Temperature, mode, workspacePath, settings, payload.Messages)
+	} else if mode == "chat" {
 		apiMsgs := BuildAPIMessages(sysPrompt, payload.Messages)
 		reqBody := map[string]interface{}{
 			"model":    payload.Model,

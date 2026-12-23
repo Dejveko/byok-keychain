@@ -8,7 +8,11 @@
     "chat:done": new Set(),
     "chat:error": new Set(),
     "agent:tool_step": new Set(),
-    "agent:approval_needed": new Set()
+    "agent:approval_needed": new Set(),
+    "orch:status": new Set(),
+    "orch:plan_ready": new Set(),
+    "orch:plan_started": new Set(),
+    "orch:worker_update": new Set()
   };
 
   // Subscribe to streaming chat deltas pushed from the Go backend.
@@ -68,6 +72,7 @@
 
     pickWorkspace: () => apiRequest("/api/workspace/pick", "POST"),
     approveToolCall: (decision) => apiRequest("/api/agent/approve", "POST", decision),
+    approveOrchestratorPlan: (decision) => apiRequest("/api/orchestrator/approve", "POST", decision),
 
     sendChat: (payload) => apiRequest("/api/chat/send", "POST", payload),
     stopChat: (streamId) => apiRequest("/api/chat/stop", "POST", { streamId }),
@@ -92,6 +97,15 @@
     onAgentApproval: (cb) => {
       listeners["agent:approval_needed"].add(cb);
       return () => listeners["agent:approval_needed"].delete(cb);
+    },
+    onOrchEvent: (cb) => {
+      const channels = ["orch:status", "orch:plan_ready", "orch:plan_started", "orch:worker_update"];
+      const unsubs = channels.map((ch) => {
+        const fn = (data) => cb(ch, data);
+        listeners[ch].add(fn);
+        return () => listeners[ch].delete(fn);
+      });
+      return () => unsubs.forEach((u) => u());
     }
   };
 
