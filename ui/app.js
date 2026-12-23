@@ -12,6 +12,8 @@ const state = {
   activeSkillIds: [],
   editingSkillId: null,
   activeApprovals: [],
+  viewMode: "chat",
+  agentSubMode: "ask",
   orchestrate: false,
   orchPhase: "",
   pendingOrchPlan: null
@@ -72,6 +74,8 @@ const workspacePillEl = $("workspacePill");
 const workspaceBtnEl = $("workspaceBtn");
 const workspaceLabelEl = $("workspaceLabel");
 const workspaceClearBtnEl = $("workspaceClearBtn");
+const viewSwitcherEl = $("viewSwitcher");
+const skillsPopoverWrapEl = $("skillsPopoverWrap");
 const modeSelectorEl = $("modeSelector");
 const orchestrateBtnEl = $("orchestrateBtn");
 const composerHintEl = $("composerHint");
@@ -904,6 +908,22 @@ function renderTopbar() {
 }
 
 function updateWorkspaceAndModeUI() {
+  const isAgent = state.viewMode === "agent";
+  viewSwitcherEl.querySelectorAll(".view-tab").forEach((tab) => {
+    const active = tab.dataset.view === state.viewMode;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  // Keep Chat view minimal; expose workspace, skills, agent modes, and orchestrator in Agent view.
+  workspacePillEl.classList.toggle("hidden", !isAgent);
+  skillsPopoverWrapEl.classList.toggle("hidden", !isAgent);
+  modeSelectorEl.classList.toggle("hidden", !isAgent);
+  orchestrateBtnEl.classList.toggle("hidden", !isAgent);
+  if (!isAgent) {
+    skillsPopoverEl.classList.add("hidden");
+  }
+
   const ws = (state.settings?.workspacePath || "").trim();
   const base = ws ? ws.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "";
   workspaceLabelEl.textContent = base ? `WS: ${base}` : "Workspace: None";
@@ -911,20 +931,25 @@ function updateWorkspaceAndModeUI() {
   workspacePillEl.classList.toggle("active", Boolean(ws));
   workspaceClearBtnEl.classList.toggle("hidden", !ws);
 
-  const mode = state.settings?.agentMode || "chat";
+  const subMode = state.agentSubMode || "ask";
   modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.mode === mode);
+    btn.classList.toggle("active", btn.dataset.mode === subMode);
   });
   orchestrateBtnEl.classList.toggle("has-active", Boolean(state.orchestrate));
-  const hints = {
-    chat: "Enter to send · Plain chat",
-    plan: ws ? "Plan mode · Read-only workspace" : "Plan mode · No folder attached",
-    ask: ws ? "Ask mode · Confirms writes/cmds" : "Ask mode · No folder attached",
-    auto: ws ? "Auto mode · Scoped to workspace" : "Auto mode · No folder attached"
-  };
-  composerHintEl.textContent = state.orchestrate
-    ? `Orchestrator · Multi-bot (${mode})`
-    : hints[mode] || "Enter to send";
+
+  if (!isAgent) {
+    composerHintEl.textContent = "Enter to send · Shift+Enter newline";
+  } else {
+    const hints = {
+      plan: ws ? "Plan mode · Read-only workspace" : "Plan mode · No folder attached",
+      ask: ws ? "Ask mode · Confirms writes/cmds" : "Ask mode · No folder attached",
+      auto: ws ? "Auto mode · Scoped to workspace" : "Auto mode · No folder attached"
+    };
+    composerHintEl.textContent = state.orchestrate
+      ? `Orchestrator · Multi-bot (${subMode})`
+      : hints[subMode] || "Enter to send";
+  }
+  updatePromptBadge();
 }
 
 function buildOrchApprovalCardEl(pending) {
@@ -1095,7 +1120,7 @@ function buildApprovalCardEl(approval) {
 
 function updatePromptBadge() {
   const hasSys = Boolean(state.settings?.systemPrompt && state.settings.systemPrompt.trim());
-  const activeCount = state.activeSkillIds.length;
+  const activeCount = state.viewMode === "agent" ? state.activeSkillIds.length : 0;
   if (activeCount > 0) {
     systemPromptBadgeEl.textContent = hasSys
       ? `Custom + ${activeCount} skill${activeCount > 1 ? "s" : ""}`
@@ -1103,8 +1128,8 @@ function updatePromptBadge() {
   } else {
     systemPromptBadgeEl.textContent = hasSys ? "Custom system prompt" : "Raw · 0 sys tokens";
   }
-  skillsBtnEl.classList.toggle("has-active", activeCount > 0);
-  skillsBtnLabelEl.textContent = activeCount > 0 ? `Skills (${activeCount})` : "Skills";
+  skillsBtnEl.classList.toggle("has-active", state.activeSkillIds.length > 0);
+  skillsBtnLabelEl.textContent = state.activeSkillIds.length > 0 ? `Skills (${state.activeSkillIds.length})` : "Skills";
 }
 
 function renderSkillsChecklist() {
@@ -1609,6 +1634,7 @@ function setStreamingUI(isStreaming) {
   stopBtnEl.classList.toggle("hidden", !isStreaming);
   providerSelectEl.disabled = isStreaming;
   modelSelectEl.disabled = isStreaming;
+  viewSwitcherEl.querySelectorAll(".view-tab").forEach((t) => { t.disabled = isStreaming; });
 }
 
 // --- Conversation Actions ---
@@ -1700,11 +1726,12 @@ async function sendMessage() {
   renderPendingAttachments();
   autoResizeInput();
 
+  const isAgent = state.viewMode === "agent";
   const streamId = crypto.randomUUID();
   state.activeStreamId = streamId;
   state.streamingMsgIndex = conv.messages.length - 1;
   state.autoScroll = true;
-  state.orchPhase = state.orchestrate ? "planning" : "";
+  state.orchPhase = isAgent && state.orchestrate ? "planning" : "";
   state.pendingOrchPlan = null;
   state.activeApprovals = [];
   setStreamingUI(true);
@@ -1723,11 +1750,11 @@ async function sendMessage() {
       providerId: provider.id,
       model: state.settings.activeModel,
       messages: historyToSend,
-      mode: state.settings.agentMode || "chat",
-      workspacePath: state.settings.workspacePath || "",
-      orchestrate: Boolean(state.orchestrate)
+      mode: isAgent ? (state.agentSubMode || "ask") : "chat",
+      workspacePath: isAgent ? (state.settings.workspacePath || "") : "",
+      orchestrate: Boolean(isAgent && state.orchestrate)
     };
-    if (state.activeSkillIds.length > 0) {
+    if (isAgent && state.activeSkillIds.length > 0) {
       chatPayload.skillIds = [...state.activeSkillIds];
     }
     await window.api.sendChat(chatPayload);
@@ -1987,9 +2014,21 @@ workspaceClearBtnEl.addEventListener("click", async () => {
   state.settings = await window.api.saveSettings(state.settings);
   updateWorkspaceAndModeUI();
 });
+viewSwitcherEl.querySelectorAll(".view-tab").forEach((tab) => {
+  tab.addEventListener("click", async () => {
+    if (state.activeStreamId) return;
+    const nextView = tab.dataset.view === "agent" ? "agent" : "chat";
+    state.viewMode = nextView;
+    state.settings.agentMode = nextView === "agent" ? (state.agentSubMode || "ask") : "chat";
+    updateWorkspaceAndModeUI();
+    state.settings = await window.api.saveSettings(state.settings);
+  });
+});
 modeSelectorEl.querySelectorAll(".mode-seg").forEach((btn) => {
   btn.addEventListener("click", async () => {
-    state.settings.agentMode = btn.dataset.mode || "chat";
+    const nextSub = btn.dataset.mode || "ask";
+    state.agentSubMode = nextSub;
+    state.settings.agentMode = nextSub;
     updateWorkspaceAndModeUI();
     state.settings = await window.api.saveSettings(state.settings);
   });
@@ -2328,6 +2367,14 @@ window.addEventListener("keydown", (e) => {
 
 async function init() {
   state.settings = await window.api.getSettings();
+  const savedMode = state.settings.agentMode || "chat";
+  if (savedMode === "plan" || savedMode === "ask" || savedMode === "auto") {
+    state.viewMode = "agent";
+    state.agentSubMode = savedMode;
+  } else {
+    state.viewMode = "chat";
+    state.agentSubMode = "ask";
+  }
   state.conversations = await window.api.listConversations();
   state.skills = await window.api.listSkills().catch(() => []);
   state.activeConvId = state.conversations[0]?.id || null;
