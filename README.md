@@ -14,6 +14,10 @@ Built with a native Go backend and OS WebView (Microsoft Edge WebView2 on Window
 - **Smooth streaming scroll:** Incremental `requestAnimationFrame` token updates let you freely scroll up and read while a model is generating, with a one-click jump-to-latest pill.
 - **Encrypted local key storage:** Uses Windows DPAPI (`CryptProtectData`) on Windows and local AES-256-GCM key storage on Linux.
 - **Conversation history & themes:** Locally saved chats with auto-titling, rename, delete, and persisted Light/Dark themes (including native OS titlebar theming).
+- **Chat export:** Export any conversation as Markdown (`.md`), standalone themed HTML (`.html`), or JSON (`.json`).
+- **Skills library:** Toggle reusable Markdown skill presets on demand or create/edit custom skills under your local config folder.
+- **Execution modes (`Chat` / `Plan` / `Ask` / `Auto`):** Plain `Chat` stays untouched by default; pick an optional workspace folder to unlock read-only `Plan`, approval-gated `Ask`, or autonomous `Auto` file and command tools strictly jailed inside that folder.
+- **Multi-bot orchestrator:** Toggle **Orchestrate** to split complex tasks into specialist roles, adjust the recommended simultaneous bot count (`1–6`), and approve inline (with a **"Don't ask again"** toggle to run future plans automatically).
 
 ## Building from Source
 
