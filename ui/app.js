@@ -157,7 +157,40 @@ scrollBottomBtnEl.addEventListener("click", () => {
   scrollToBottom(true);
 });
 
-// --- Markdown & Think Parsing ---
+// --- HTML Sanitization, Markdown, & Live HTML Preview ---
+
+const KNOWN_HTML_TAGS = new Set([
+  "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote", "body", "br",
+  "button", "caption", "cite", "code", "col", "colgroup", "data", "dd", "del", "details",
+  "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4",
+  "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins",
+  "kbd", "label", "li", "link", "main", "mark", "meta", "meter", "nav", "noscript", "object",
+  "ol", "optgroup", "option", "output", "p", "picture", "pre", "progress", "q", "rp", "rt",
+  "ruby", "s", "samp", "script", "section", "select", "small", "source", "span", "strong",
+  "style", "sub", "summary", "sup", "svg", "path", "circle", "rect", "line", "polyline",
+  "polygon", "ellipse", "g", "defs", "lineargradient", "radialgradient", "stop", "text",
+  "tspan", "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "time",
+  "title", "tr", "u", "ul", "var", "wbr"
+]);
+
+const SAFE_CHAT_TAGS = new Set([
+  "a", "abbr", "b", "blockquote", "br", "caption", "cite", "code", "col", "colgroup", "dd",
+  "del", "details", "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "h1", "h2", "h3",
+  "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li", "mark", "meter", "ol", "p", "pre",
+  "progress", "q", "rp", "rt", "ruby", "s", "samp", "section", "small", "span", "strong",
+  "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time", "tr", "u",
+  "ul", "var", "wbr", "svg", "path", "circle", "rect", "line", "polyline", "polygon",
+  "ellipse", "g", "defs", "lineargradient", "radialgradient", "stop", "text", "tspan"
+]);
+
+const DANGEROUS_DROP_TAGS = new Set(["script", "style", "iframe", "object", "embed", "applet", "meta", "link", "base"]);
+
+const SAFE_GLOBAL_ATTRS = new Set(["title", "align", "colspan", "rowspan", "open", "start", "reversed", "width", "height", "dir", "lang", "aria-label"]);
+const SAFE_SVG_ATTRS = new Set([
+  "viewbox", "xmlns", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
+  "d", "cx", "cy", "r", "rx", "ry", "x", "y", "x1", "y1", "x2", "y2", "points", "transform",
+  "opacity", "offset", "stop-color", "stop-opacity", "id", "gradientunits", "text-anchor", "font-size"
+]);
 
 function escapeHtml(str) {
   return String(str)
@@ -166,6 +199,110 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+// Preserves real HTML tags while escaping non-HTML angle brackets like vector<int> or <API_KEY>
+function protectUnknownAngleBrackets(str) {
+  return str.replace(/<(\/?)([a-zA-Z][\w:-]*)(\s[^<>]*?)?>/g, (full, slash, tagName) => {
+    if (KNOWN_HTML_TAGS.has(tagName.toLowerCase())) {
+      return full;
+    }
+    return escapeHtml(full);
+  });
+}
+
+function sanitizeStyleValue(styleStr) {
+  const clean = [];
+  const allowedProps = new Set([
+    "color", "background", "background-color", "border", "border-color", "border-radius",
+    "padding", "margin", "font-weight", "font-style", "font-size", "text-align",
+    "text-decoration", "display", "gap", "max-width", "width", "opacity"
+  ]);
+  for (const part of String(styleStr).split(";")) {
+    const idx = part.indexOf(":");
+    if (idx === -1) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim();
+    if (!allowedProps.has(prop)) continue;
+    if (/url\s*\(|expression\s*\(|javascript:/i.test(val)) continue;
+    clean.push(`${prop}: ${val}`);
+  }
+  return clean.join("; ");
+}
+
+function sanitizeChatHTML(dirtyHtml) {
+  const doc = new DOMParser().parseFromString(`<div>${dirtyHtml}</div>`, "text/html");
+  const root = doc.body.firstElementChild;
+  if (!root) return "";
+
+  function cleanNode(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.textContent || "");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const tag = node.tagName.toLowerCase();
+
+    if (DANGEROUS_DROP_TAGS.has(tag)) {
+      return null;
+    }
+
+    if (!SAFE_CHAT_TAGS.has(tag)) {
+      const frag = document.createDocumentFragment();
+      for (const child of Array.from(node.childNodes)) {
+        const cleaned = cleanNode(child);
+        if (cleaned) frag.appendChild(cleaned);
+      }
+      return frag;
+    }
+
+    const isSvg = tag === "svg" || node.namespaceURI === "http://www.w3.org/2000/svg";
+    const el = isSvg
+      ? document.createElementNS("http://www.w3.org/2000/svg", tag)
+      : document.createElement(tag);
+
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value;
+      if (name.startsWith("on")) continue;
+
+      if (tag === "a" && name === "href") {
+        if (/^(https?:|mailto:|#)/i.test(val.trim())) {
+          el.setAttribute("href", val.trim());
+          el.setAttribute("target", "_blank");
+          el.setAttribute("rel", "noopener noreferrer");
+        }
+      } else if (tag === "img" && (name === "src" || name === "alt")) {
+        if (name === "alt") {
+          el.setAttribute("alt", val);
+        } else if (/^(data:image\/|https?:\/\/)/i.test(val.trim())) {
+          el.setAttribute("src", val.trim());
+        }
+      } else if (name === "class" && (val === "inline-code" || val === "muted")) {
+        el.setAttribute("class", val);
+      } else if (name === "style") {
+        const safeStyle = sanitizeStyleValue(val);
+        if (safeStyle) el.setAttribute("style", safeStyle);
+      } else if (SAFE_GLOBAL_ATTRS.has(name) || (isSvg && SAFE_SVG_ATTRS.has(name))) {
+        el.setAttribute(attr.name, val);
+      }
+    }
+
+    for (const child of Array.from(node.childNodes)) {
+      const cleaned = cleanNode(child);
+      if (cleaned) el.appendChild(cleaned);
+    }
+    return el;
+  }
+
+  const outWrap = document.createElement("div");
+  for (const child of Array.from(root.childNodes)) {
+    const cleaned = cleanNode(child);
+    if (cleaned) outWrap.appendChild(cleaned);
+  }
+  return outWrap.innerHTML;
 }
 
 function splitThinkTags(rawText, explicitReasoning) {
@@ -186,23 +323,135 @@ function splitThinkTags(rawText, explicitReasoning) {
   return { reasoning, content };
 }
 
-function renderInlineMarkdown(text) {
-  let out = escapeHtml(text);
-  out = out.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
-  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
-  return out;
+function buildPreviewSrcdoc(rawHtml, lang) {
+  const trimmed = rawHtml.trim();
+  if (lang === "svg" || /^<svg[\s>]/i.test(trimmed)) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;font-family:system-ui,sans-serif;}svg{max-width:100%;height:auto;}</style></head><body>${trimmed}</body></html>`;
+  }
+  if (/<!doctype\s+html|<html[\s>]/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:16px;line-height:1.5;color:#141824;background:#fff;}</style></head><body>${trimmed}</body></html>`;
 }
 
-function renderMarkdown(text) {
+function renderCodeBlockCard(code, rawLang, isStreaming) {
+  const lang = (rawLang || "text").toLowerCase();
+  const isPreviewable = lang === "html" || lang === "htm" || lang === "svg";
+  const encoded = escapeHtml(code);
+  const safeLang = escapeHtml(rawLang || "text");
+
+  if (!isPreviewable) {
+    return `<div class="code-block"><div class="code-header"><span>${safeLang}</span><div class="code-header-actions"><button class="code-copy" type="button" data-copy-code="1">Copy</button></div></div><pre><code>${encoded}</code></pre></div>`;
+  }
+
+  // Default to Code tab while actively streaming to prevent iframe flicker, and allow switching to Preview anytime
+  const showPreviewDefault = !isStreaming;
+  const srcdocAttr = escapeHtml(buildPreviewSrcdoc(code, lang));
+
+  return `<div class="code-block" data-html-block="1"><div class="code-header"><span>${safeLang}</span><div class="code-header-actions"><button class="code-tab-btn${showPreviewDefault ? " active" : ""}" type="button" data-view-tab="preview">Preview</button><button class="code-tab-btn${showPreviewDefault ? "" : " active"}" type="button" data-view-tab="code">Code</button><button class="code-copy" type="button" data-copy-code="1">Copy</button></div></div><div class="html-preview-wrap${showPreviewDefault ? "" : " hidden"}"><iframe class="html-preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcdocAttr}"></iframe></div><pre class="${showPreviewDefault ? "hidden" : ""}"><code>${encoded}</code></pre></div>`;
+}
+
+function renderInlineMarkdown(text) {
+  // 1. Extract inline code spans first so markdown/HTML inside `...` is never altered
+  const codeTokens = [];
+  let working = String(text).replace(/`([^`\n]+)`/g, (_m, inner) => {
+    const token = `\x00CODE${codeTokens.length}\x00`;
+    codeTokens.push(`<code class="inline-code">${escapeHtml(inner)}</code>`);
+    return token;
+  });
+
+  // 2. Escape unknown angle brackets while preserving valid inline HTML tags & HTML entities
+  working = protectUnknownAngleBrackets(working);
+
+  // 3. Markdown images & links
+  working = working.replace(
+    /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^\s)]+)\)/g,
+    (_m, alt, url) => `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" />`
+  );
+  working = working.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (_m, label, url) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+  );
+
+  // 4. Bold, italic, strikethrough
+  working = working.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  working = working.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  working = working.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+
+  // 5. Restore inline code tokens
+  working = working.replace(/\x00CODE(\d+)\x00/g, (_m, idx) => codeTokens[Number(idx)] || "");
+  return working;
+}
+
+function parseMarkdownTable(lines, startIdx) {
+  if (startIdx + 1 >= lines.length) return null;
+  const headerLine = lines[startIdx].trim();
+  const sepLine = lines[startIdx + 1].trim();
+  if (!headerLine.includes("|")) return null;
+  if (!/^\|?[\s:-]+\|[\s|:-]*$/.test(sepLine)) return null;
+
+  const splitCells = (row) => {
+    let trimmed = row.trim();
+    if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+    if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+    return trimmed.split("|").map((c) => c.trim());
+  };
+
+  const headers = splitCells(headerLine);
+  let html = "<table><thead><tr>";
+  for (const h of headers) {
+    html += `<th>${renderInlineMarkdown(h)}</th>`;
+  }
+  html += "</tr></thead><tbody>";
+
+  let i = startIdx + 2;
+  while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
+    const cells = splitCells(lines[i]);
+    html += "<tr>";
+    for (let c = 0; c < headers.length; c++) {
+      html += `<td>${renderInlineMarkdown(cells[c] || "")}</td>`;
+    }
+    html += "</tr>";
+    i++;
+  }
+  html += "</tbody></table>";
+  return { html, nextIdx: i };
+}
+
+const CONTAINER_TAG_OPEN_G = /<(table|div|section|article|details|ul|ol|dl|blockquote|pre|figure|svg)\b[^<>]*>/gi;
+const CONTAINER_TAG_CLOSE_G = /<\/(table|div|section|article|details|ul|ol|dl|blockquote|pre|figure|svg)\s*>/gi;
+const BLOCK_HTML_START_RE = /^\s*<(table|div|section|article|details|ul|ol|dl|blockquote|pre|figure|svg|hr|p|h[1-6])\b/i;
+
+function countContainerDelta(line) {
+  let delta = 0;
+  const opens = line.match(CONTAINER_TAG_OPEN_G);
+  if (opens) {
+    for (const tok of opens) {
+      if (!/\/>\s*$/.test(tok)) delta++;
+    }
+  }
+  const closes = line.match(CONTAINER_TAG_CLOSE_G);
+  if (closes) {
+    delta -= closes.length;
+  }
+  return delta;
+}
+
+function renderMarkdown(text, isStreaming = false) {
   if (!text) return "";
 
+  // Detect raw full HTML document (or <style>+HTML widget) sent outside code fences
+  const trimmedAll = text.trim();
+  if (
+    /^<!doctype\s+html[\s>]/i.test(trimmedAll) ||
+    /^<html[\s>][\s\S]*<\/html>$/i.test(trimmedAll) ||
+    (/^<style[\s>][\s\S]*<\/style>\s*<[a-z]/i.test(trimmedAll))
+  ) {
+    return renderCodeBlockCard(trimmedAll, "html", isStreaming);
+  }
+
   const blocks = [];
-  const fenceRegex = /```([\w+-]*)\n?([\s\S]*?)```/g;
+  const fenceRegex = /```([\w+-]*)\r?\n([\s\S]*?)```/g;
   let lastIdx = 0;
   let match;
 
@@ -210,48 +459,90 @@ function renderMarkdown(text) {
     if (match.index > lastIdx) {
       blocks.push({ type: "text", value: text.slice(lastIdx, match.index) });
     }
-    blocks.push({ type: "code", lang: match[1] || "text", value: match[2].replace(/\n$/, "") });
+    blocks.push({ type: "code", lang: match[1] || "text", value: match[2].replace(/\r?\n$/, "") });
     lastIdx = fenceRegex.lastIndex;
   }
   if (lastIdx < text.length) {
-    blocks.push({ type: "text", value: text.slice(lastIdx) });
+    const tail = text.slice(lastIdx);
+    // Handle unclosed code fence while streaming
+    const openFence = tail.match(/^([\s\S]*?)```([\w+-]*)\r?\n([\s\S]*)$/);
+    if (isStreaming && openFence) {
+      if (openFence[1]) blocks.push({ type: "text", value: openFence[1] });
+      blocks.push({ type: "code", lang: openFence[2] || "text", value: openFence[3] });
+    } else {
+      blocks.push({ type: "text", value: tail });
+    }
   }
 
   return blocks
     .map((block) => {
       if (block.type === "code") {
-        const encoded = escapeHtml(block.value);
-        const lang = escapeHtml(block.lang);
-        return `<div class="code-block"><div class="code-header"><span>${lang}</span><button class="code-copy" type="button" data-copy-code="1">Copy</button></div><pre><code>${encoded}</code></pre></div>`;
+        return renderCodeBlockCard(block.value, block.lang, isStreaming);
       }
 
       const lines = block.value.split(/\r?\n/);
       let html = "";
       let inUl = false;
       let inOl = false;
+      let htmlBlockDepth = 0;
+      let htmlBlockBuf = [];
 
       const closeLists = () => {
         if (inUl) { html += "</ul>"; inUl = false; }
         if (inOl) { html += "</ol>"; inOl = false; }
       };
 
-      for (const line of lines) {
-        if (/^###\s+(.+)/.test(line)) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        // Pass multi-line raw HTML blocks (<table...>...</table>, nested <div>, <details>, etc.) straight to sanitizer intact
+        if (htmlBlockDepth > 0) {
+          htmlBlockBuf.push(line);
+          htmlBlockDepth += countContainerDelta(line);
+          if (htmlBlockDepth <= 0) {
+            htmlBlockDepth = 0;
+            html += protectUnknownAngleBrackets(htmlBlockBuf.join("\n"));
+            htmlBlockBuf = [];
+          }
+          continue;
+        }
+
+        if (BLOCK_HTML_START_RE.test(line)) {
           closeLists();
-          html += `<h3>${renderInlineMarkdown(line.replace(/^###\s+/, ""))}</h3>`;
-        } else if (/^##\s+(.+)/.test(line)) {
+          const delta = countContainerDelta(line);
+          if (delta <= 0) {
+            html += protectUnknownAngleBrackets(line);
+          } else {
+            htmlBlockDepth = delta;
+            htmlBlockBuf.push(line);
+          }
+          continue;
+        }
+
+        // Markdown Table check
+        const tableParsed = parseMarkdownTable(lines, i);
+        if (tableParsed) {
           closeLists();
-          html += `<h2>${renderInlineMarkdown(line.replace(/^##\s+/, ""))}</h2>`;
-        } else if (/^#\s+(.+)/.test(line)) {
+          html += tableParsed.html;
+          i = tableParsed.nextIdx - 1;
+          continue;
+        }
+
+        const headingMatch = line.match(/^(#{1,6})\s+(.+)/);
+        if (headingMatch) {
           closeLists();
-          html += `<h1>${renderInlineMarkdown(line.replace(/^#\s+/, ""))}</h1>`;
-        } else if (/^>\s?(.+)/.test(line)) {
+          const lvl = headingMatch[1].length;
+          html += `<h${lvl}>${renderInlineMarkdown(headingMatch[2])}</h${lvl}>`;
+        } else if (/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(line)) {
+          closeLists();
+          html += "<hr />";
+        } else if (/^>\s?(.*)/.test(line)) {
           closeLists();
           html += `<blockquote>${renderInlineMarkdown(line.replace(/^>\s?/, ""))}</blockquote>`;
-        } else if (/^\s*[-*]\s+(.+)/.test(line)) {
+        } else if (/^\s*[-*+]\s+(.+)/.test(line)) {
           if (inOl) { html += "</ol>"; inOl = false; }
           if (!inUl) { html += "<ul>"; inUl = true; }
-          html += `<li>${renderInlineMarkdown(line.replace(/^\s*[-*]\s+/, ""))}</li>`;
+          html += `<li>${renderInlineMarkdown(line.replace(/^\s*[-*+]\s+/, ""))}</li>`;
         } else if (/^\s*\d+\.\s+(.+)/.test(line)) {
           if (inUl) { html += "</ul>"; inUl = false; }
           if (!inOl) { html += "<ol>"; inOl = true; }
@@ -263,8 +554,12 @@ function renderMarkdown(text) {
           html += `<p>${renderInlineMarkdown(line)}</p>`;
         }
       }
+
+      if (htmlBlockBuf.length > 0) {
+        html += protectUnknownAngleBrackets(htmlBlockBuf.join("\n"));
+      }
       closeLists();
-      return html;
+      return sanitizeChatHTML(html);
     })
     .join("");
 }
