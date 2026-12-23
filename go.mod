@@ -1,4 +1,4 @@
-module deepseek-byok
+module byok-keychain
 
 go 1.26.2
 

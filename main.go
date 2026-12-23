@@ -6,7 +6,7 @@ import (
 	"log"
 	"sync"
 
-	"deepseek-byok/internal/appserver"
+	"byok-keychain/internal/appserver"
 )
 
 // Embed the static frontend bundle and window icon directly into the binary
