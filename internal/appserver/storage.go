@@ -90,6 +90,7 @@ type Store struct {
 func NewStore(dataDir string) *Store {
 	if dataDir == "" {
 		dataDir = DefaultDataDir()
+		migrateLegacyDataDir(dataDir)
 	}
 	return &Store{dataDir: dataDir}
 }
@@ -98,19 +99,45 @@ func (s *Store) DataDir() string {
 	return s.dataDir
 }
 
-// DefaultDataDir resolves the per-user app config folder (%APPDATA%\deepseek-byok on Windows,
-// ~/.config/deepseek-byok on Linux) so existing saved chats and keys carry over seamlessly.
+// DefaultDataDir resolves the per-user app config folder (%APPDATA%\byok-keychain on Windows,
+// ~/.config/byok-keychain on Linux).
 func DefaultDataDir() string {
 	if runtime.GOOS == "windows" {
 		if appData := os.Getenv("APPDATA"); appData != "" {
-			return filepath.Join(appData, "deepseek-byok")
+			return filepath.Join(appData, "byok-keychain")
 		}
 	}
 	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
-		return filepath.Join(cfg, "deepseek-byok")
+		return filepath.Join(cfg, "byok-keychain")
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".deepseek-byok")
+	return filepath.Join(home, ".byok-keychain")
+}
+
+// migrateLegacyDataDir copies saved settings, keys, and chat history from the
+// earlier deepseek-byok data folder on first launch under the new app name.
+func migrateLegacyDataDir(targetDir string) {
+	if _, err := os.Stat(filepath.Join(targetDir, "settings.json")); err == nil {
+		return
+	}
+	legacyDir := filepath.Join(filepath.Dir(targetDir), "deepseek-byok")
+	if filepath.Base(targetDir) == ".byok-keychain" {
+		legacyDir = filepath.Join(filepath.Dir(targetDir), ".deepseek-byok")
+	}
+	if _, err := os.Stat(legacyDir); err != nil {
+		return
+	}
+	_ = os.MkdirAll(targetDir, 0o755)
+	for _, name := range []string{"settings.json", "conversations.json", ".keyfile", "Local State"} {
+		src := filepath.Join(legacyDir, name)
+		dst := filepath.Join(targetDir, name)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if data, err := os.ReadFile(src); err == nil {
+			_ = os.WriteFile(dst, data, 0o600)
+		}
+	}
 }
 
 func newUUID() string {

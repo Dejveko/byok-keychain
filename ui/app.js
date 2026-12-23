@@ -1131,8 +1131,8 @@ function renderChat(forceBottom = false) {
 
     chatThreadEl.innerHTML = `
       <div class="empty-state">
-        <div class="empty-logo">DS</div>
-        <h1>DeepSeek BYOK</h1>
+        <div class="empty-logo">BK</div>
+        <h1>BYOK Keychain</h1>
         <p>${
           ready
             ? `Connected to <strong>${escapeHtml(provider.name)}</strong> (${escapeHtml(state.settings.activeModel)}). Pure chat with zero hidden system prompts.${escapeHtml(capNote)}`

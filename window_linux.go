@@ -64,7 +64,7 @@ static void run_gtk_webview(const char *url, int dark, const unsigned char *icon
     set_gtk_dark_theme(dark);
 
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(window), "DeepSeek BYOK");
+    gtk_window_set_title(GTK_WINDOW(window), "BYOK Keychain");
     gtk_window_set_default_size(GTK_WINDOW(window), 1120, 740);
     gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
 

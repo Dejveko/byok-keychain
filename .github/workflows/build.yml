@@ -31,12 +31,12 @@ jobs:
       - name: Build Windows portable executable
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -trimpath -ldflags="-s -w -H windowsgui" -o "dist/DeepSeek-BYOK-windows-x64.exe" .
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o "dist/BYOK-Keychain-windows-x64.exe" .
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: deepseek-byok-win
+          name: byok-keychain-win
           path: dist/*.exe
           if-no-files-found: error
 
@@ -63,8 +63,8 @@ jobs:
       - name: Build Linux binary and .deb package
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o "dist/deepseek-byok-linux-x64" .
-          chmod +x "dist/deepseek-byok-linux-x64"
+          go build -trimpath -ldflags="-s -w" -o "dist/byok-keychain-linux-x64" .
+          chmod +x "dist/byok-keychain-linux-x64"
 
           VER="${GITHUB_REF_NAME#v}"
           if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+ ]]; then
@@ -77,43 +77,43 @@ jobs:
           mkdir -p "$PKGROOT/usr/share/applications"
           mkdir -p "$PKGROOT/usr/share/icons/hicolor/256x256/apps"
 
-          cp "dist/deepseek-byok-linux-x64" "$PKGROOT/usr/bin/deepseek-byok"
-          chmod 0755 "$PKGROOT/usr/bin/deepseek-byok"
-          cp "assets/icon.png" "$PKGROOT/usr/share/icons/hicolor/256x256/apps/deepseek-byok.png"
+          cp "dist/byok-keychain-linux-x64" "$PKGROOT/usr/bin/byok-keychain"
+          chmod 0755 "$PKGROOT/usr/bin/byok-keychain"
+          cp "assets/icon.png" "$PKGROOT/usr/share/icons/hicolor/256x256/apps/byok-keychain.png"
 
           printf '%s\n' \
             "[Desktop Entry]" \
-            "Name=DeepSeek BYOK" \
+            "Name=BYOK Keychain" \
             "Comment=Minimal desktop chat client for DeepSeek and OpenAI-compatible BYOK APIs" \
-            "Exec=/usr/bin/deepseek-byok" \
-            "Icon=deepseek-byok" \
+            "Exec=/usr/bin/byok-keychain" \
+            "Icon=byok-keychain" \
             "Terminal=false" \
             "Type=Application" \
             "Categories=Utility;Development;" \
-            > "$PKGROOT/usr/share/applications/deepseek-byok.desktop"
+            > "$PKGROOT/usr/share/applications/byok-keychain.desktop"
 
           printf '%s\n' \
-            "Package: deepseek-byok" \
+            "Package: byok-keychain" \
             "Version: ${VER}" \
             "Section: utils" \
             "Priority: optional" \
             "Architecture: amd64" \
             "Maintainer: Dejveko <Dejveko@users.noreply.github.com>" \
             "Depends: libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37" \
-            "Description: Lightweight desktop chat app for DeepSeek and OpenAI-compatible BYOK APIs" \
+            "Description: Lightweight desktop chat app for OpenAI-compatible BYOK APIs" \
             " Distraction-free native WebView chat client with OS-encrypted key storage," \
             " per-provider photo and file attachments, and live HTML rendering." \
             > "$PKGROOT/DEBIAN/control"
 
-          dpkg-deb --root-owner-group --build "$PKGROOT" "dist/deepseek-byok_${VER}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$PKGROOT" "dist/byok-keychain_${VER}_amd64.deb"
           rm -rf "$PKGROOT"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deepseek-byok-linux
+          name: byok-keychain-linux
           path: |
-            dist/deepseek-byok-linux-x64
+            dist/byok-keychain-linux-x64
             dist/*.deb
           if-no-files-found: error
 

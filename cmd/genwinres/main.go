@@ -33,7 +33,7 @@ func main() {
 	}
 
 	rs.SetManifest(winres.AppManifest{
-		Description:         "DeepSeek BYOK Desktop Client",
+		Description:         "BYOK Keychain Desktop Client",
 		DPIAwareness:        winres.DPIPerMonitorV2,
 		UseCommonControlsV6: true,
 	})

@@ -1,4 +1,4 @@
-# DeepSeek BYOK
+# BYOK Keychain
 
 A lightweight (~4 MB), distraction-free desktop chat client for **DeepSeek** and any OpenAI-compatible API endpoint (OpenRouter, Ollama, LM Studio, vLLM, etc.) on **Windows** and **Linux**.
 
@@ -27,13 +27,13 @@ Built with a native Go backend and OS WebView (Microsoft Edge WebView2 on Window
 
 ```powershell
 go run ./cmd/genwinres
-go build -trimpath -ldflags="-s -w -H windowsgui" -o "DeepSeek BYOK.exe" .
+go build -trimpath -ldflags="-s -w -H windowsgui" -o "BYOK Keychain.exe" .
 ```
 
 ### Build on Linux
 
 ```bash
-go build -trimpath -ldflags="-s -w" -o deepseek-byok .
+go build -trimpath -ldflags="-s -w" -o byok-keychain .
 ```
 
 Pre-built Windows (`.exe`) and Linux (`.deb` + standalone binary) packages are built automatically via GitHub Actions on every push and `v*` release tag.
