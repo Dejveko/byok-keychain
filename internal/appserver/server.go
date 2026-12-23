@@ -436,6 +436,8 @@ type chatSendPayload struct {
 }
 
 // BuildAPIMessages converts stored chat history into the OpenAI Chat Completions wire format.
+// Messages without images keep a string `content` field so text-only endpoints remain compatible,
+// while messages containing images switch to a multimodal content-part array (`image_url`).
 func BuildAPIMessages(systemPrompt string, messages []ChatMessage) []map[string]interface{} {
 	apiMsgs := make([]map[string]interface{}, 0, len(messages)+1)
 	if trimmed := strings.TrimSpace(systemPrompt); trimmed != "" {
@@ -444,14 +446,69 @@ func BuildAPIMessages(systemPrompt string, messages []ChatMessage) []map[string]
 			"content": trimmed,
 		})
 	}
+
 	for _, m := range messages {
-		if m.Role == "user" || m.Role == "assistant" {
+		if m.Role != "user" && m.Role != "assistant" {
+			continue
+		}
+		if m.Role == "assistant" || len(m.Attachments) == 0 {
 			apiMsgs = append(apiMsgs, map[string]interface{}{
 				"role":    m.Role,
 				"content": m.Content,
 			})
+			continue
 		}
+
+		// User message with attachments
+		var textParts []string
+		if strings.TrimSpace(m.Content) != "" {
+			textParts = append(textParts, m.Content)
+		}
+
+		var imageURLs []string
+		for _, att := range m.Attachments {
+			if att.Kind == "image" && strings.HasPrefix(att.DataURL, "data:image/") {
+				imageURLs = append(imageURLs, att.DataURL)
+			} else if att.Kind == "file" {
+				ext := strings.TrimPrefix(filepath.Ext(att.Name), ".")
+				if att.TextContent != "" {
+					textParts = append(textParts, fmt.Sprintf("[Attached file: %s]\n```%s\n%s\n```", att.Name, ext, att.TextContent))
+				} else {
+					textParts = append(textParts, fmt.Sprintf("[Attached binary file: %s (%s, %d bytes)]", att.Name, att.MimeType, att.Size))
+				}
+			}
+		}
+
+		combinedText := strings.Join(textParts, "\n\n")
+		if len(imageURLs) == 0 {
+			apiMsgs = append(apiMsgs, map[string]interface{}{
+				"role":    "user",
+				"content": combinedText,
+			})
+			continue
+		}
+
+		parts := make([]map[string]interface{}, 0, len(imageURLs)+1)
+		if combinedText != "" {
+			parts = append(parts, map[string]interface{}{
+				"type": "text",
+				"text": combinedText,
+			})
+		}
+		for _, imgURL := range imageURLs {
+			parts = append(parts, map[string]interface{}{
+				"type": "image_url",
+				"image_url": map[string]string{
+					"url": imgURL,
+				},
+			})
+		}
+		apiMsgs = append(apiMsgs, map[string]interface{}{
+			"role":    "user",
+			"content": parts,
+		})
 	}
+
 	return apiMsgs
 }
 

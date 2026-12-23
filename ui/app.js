@@ -6,35 +6,45 @@ const state = {
   activeConvId: null,
   activeStreamId: null,
   streamingMsgIndex: -1,
-  autoScroll: true
+  autoScroll: true,
+  pendingAttachments: []
 };
 
 const PRESETS = {
   deepseek: {
     name: "DeepSeek Official",
     baseUrl: "https://api.deepseek.com/v1",
-    models: ["deepseek-chat", "deepseek-reasoner"]
+    models: ["deepseek-chat", "deepseek-reasoner"],
+    allowImages: false,
+    allowFiles: true
   },
   openrouter: {
     name: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    models: ["deepseek/deepseek-chat", "deepseek/deepseek-r1"]
+    models: ["deepseek/deepseek-chat", "deepseek/deepseek-r1", "google/gemini-2.5-flash"],
+    allowImages: true,
+    allowFiles: true
   },
   ollama: {
     name: "Local Ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
-    models: ["deepseek-r1:8b"]
+    models: ["deepseek-r1:8b"],
+    allowImages: true,
+    allowFiles: true
   },
   lmstudio: {
     name: "LM Studio",
     baseUrl: "http://127.0.0.1:1234/v1",
-    models: ["local-model"]
+    models: ["local-model"],
+    allowImages: true,
+    allowFiles: true
   }
 };
 
 // DOM Elements
 const $ = (id) => document.getElementById(id);
 const sidebarEl = $("sidebar");
+const mainAreaEl = $("mainArea");
 const historyListEl = $("historyList");
 const chatViewportEl = $("chatViewport");
 const chatThreadEl = $("chatThread");
@@ -42,12 +52,25 @@ const scrollBottomBtnEl = $("scrollBottomBtn");
 const messageInputEl = $("messageInput");
 const sendBtnEl = $("sendBtn");
 const stopBtnEl = $("stopBtn");
+const attachBtnEl = $("attachBtn");
+const attachBtnLabelEl = $("attachBtnLabel");
+const fileInputEl = $("fileInput");
+const attachmentStripEl = $("attachmentStrip");
+const composerNoticeEl = $("composerNotice");
+const dropOverlayEl = $("dropOverlay");
+const dropOverlayTextEl = $("dropOverlayText");
 const providerSelectEl = $("providerSelect");
 const modelSelectEl = $("modelSelect");
+const attachCapBadgeEl = $("attachCapBadge");
 const systemPromptBadgeEl = $("systemPromptBadge");
 const keyStatusDotEl = $("keyStatusDot");
 const themeIconEl = $("themeIcon");
 const themeLabelEl = $("themeLabel");
+
+// Lightbox Elements
+const lightboxModalEl = $("lightboxModal");
+const lightboxImgEl = $("lightboxImg");
+const lightboxCaptionEl = $("lightboxCaption");
 
 // Modal Elements
 const settingsModalEl = $("settingsModal");
@@ -56,14 +79,14 @@ const provNameEl = $("provName");
 const provBaseUrlEl = $("provBaseUrl");
 const provApiKeyEl = $("provApiKey");
 const provModelsEl = $("provModels");
+const provAllowImagesEl = $("provAllowImages");
+const provAllowFilesEl = $("provAllowFiles");
 const fetchStatusEl = $("fetchStatus");
 const systemPromptInputEl = $("systemPromptInput");
 const tempInputEl = $("tempInput");
 const tempValueEl = $("tempValue");
 
-// --- Sticky Scroll Management ---
-// Releases auto-scroll immediately when the user wheels or scrolls upward during generation,
-// and only updates the active streaming DOM row via requestAnimationFrame.
+// --- Scroll Management (Sticky Auto-Scroll without fighting user scroll) ---
 
 let isProgrammaticScroll = false;
 let streamRenderRaf = 0;
@@ -78,8 +101,10 @@ function updateScrollBottomButton() {
   scrollBottomBtnEl.classList.toggle("hidden", !show);
 }
 
-function scrollToBottomFn(force = false) {
-  if (force) state.autoScroll = true;
+function scrollToBottom(force = false) {
+  if (force) {
+    state.autoScroll = true;
+  }
   if (!state.autoScroll) {
     updateScrollBottomButton();
     return;
@@ -92,30 +117,45 @@ function scrollToBottomFn(force = false) {
   });
 }
 
-chatViewportEl.addEventListener("wheel", (e) => {
-  if (e.deltaY < 0) {
-    state.autoScroll = false;
-    updateScrollBottomButton();
-  } else if (e.deltaY > 0 && isViewportNearBottom(36)) {
-    state.autoScroll = true;
-    updateScrollBottomButton();
-  }
-}, { passive: true });
+// Immediately release sticky scroll when user wheels upward
+chatViewportEl.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.deltaY < 0) {
+      state.autoScroll = false;
+      updateScrollBottomButton();
+    } else if (e.deltaY > 0 && isViewportNearBottom(36)) {
+      state.autoScroll = true;
+      updateScrollBottomButton();
+    }
+  },
+  { passive: true }
+);
 
-chatViewportEl.addEventListener("touchmove", () => {
-  if (!isViewportNearBottom(42)) {
-    state.autoScroll = false;
+chatViewportEl.addEventListener(
+  "touchmove",
+  () => {
+    if (!isViewportNearBottom(42)) {
+      state.autoScroll = false;
+      updateScrollBottomButton();
+    }
+  },
+  { passive: true }
+);
+
+chatViewportEl.addEventListener(
+  "scroll",
+  () => {
+    if (isProgrammaticScroll) return;
+    state.autoScroll = isViewportNearBottom(36);
     updateScrollBottomButton();
-  }
-}, { passive: true });
+  },
+  { passive: true }
+);
 
-chatViewportEl.addEventListener("scroll", () => {
-  if (isProgrammaticScroll) return;
-  state.autoScroll = isViewportNearBottom(36);
-  updateScrollBottomButton();
-}, { passive: true });
-
-scrollBottomBtnEl.addEventListener("click", () => scrollToBottomFn(true));
+scrollBottomBtnEl.addEventListener("click", () => {
+  scrollToBottom(true);
+});
 
 // --- Markdown & Think Parsing ---
 
@@ -182,15 +222,7 @@ function renderMarkdown(text) {
       if (block.type === "code") {
         const encoded = escapeHtml(block.value);
         const lang = escapeHtml(block.lang);
-        return `
-          <div class="code-block">
-            <div class="code-header">
-              <span>${lang}</span>
-              <button class="code-copy" type="button" data-copy-code="1">Copy</button>
-            </div>
-            <pre><code>${encoded}</code></pre>
-          </div>
-        `;
+        return `<div class="code-block"><div class="code-header"><span>${lang}</span><button class="code-copy" type="button" data-copy-code="1">Copy</button></div><pre><code>${encoded}</code></pre></div>`;
       }
 
       const lines = block.value.split(/\r?\n/);
@@ -271,6 +303,243 @@ function isProviderReady(provider) {
   return Boolean(provider.apiKey || isLocal);
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+let noticeTimer = 0;
+function showComposerNotice(msg) {
+  clearTimeout(noticeTimer);
+  composerNoticeEl.textContent = msg;
+  composerNoticeEl.classList.remove("hidden");
+  noticeTimer = setTimeout(() => {
+    composerNoticeEl.classList.add("hidden");
+  }, 4200);
+}
+
+// --- Attachment Handling ---
+
+function updateAttachmentControls() {
+  const active = getActiveProvider();
+  const canImg = Boolean(active?.allowImages);
+  const canFile = Boolean(active?.allowFiles);
+
+  if (!canImg && !canFile) {
+    attachBtnEl.classList.add("hidden");
+    attachCapBadgeEl.classList.add("hidden");
+    if (state.pendingAttachments.length > 0) {
+      state.pendingAttachments = [];
+      renderPendingAttachments();
+    }
+    return;
+  }
+
+  attachBtnEl.classList.remove("hidden");
+  if (canImg && canFile) {
+    attachBtnLabelEl.textContent = "Attach";
+    attachBtnEl.title = "Attach photos or files (or paste / drag & drop)";
+    fileInputEl.accept = "";
+    attachCapBadgeEl.textContent = "Photos + Files";
+    dropOverlayTextEl.textContent = "Drop photos or files to attach";
+  } else if (canImg) {
+    attachBtnLabelEl.textContent = "Photo";
+    attachBtnEl.title = "Attach photos & images (or paste / drag & drop)";
+    fileInputEl.accept = "image/*";
+    attachCapBadgeEl.textContent = "Photos enabled";
+    dropOverlayTextEl.textContent = "Drop photos or images to attach";
+  } else {
+    attachBtnLabelEl.textContent = "File";
+    attachBtnEl.title = "Attach files & documents (or drag & drop)";
+    fileInputEl.accept = ".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.go,.rs,.c,.cpp,.h,.java,.kt,.cs,.php,.rb,.sql,.sh,.bat,.ps1,.yml,.yaml,.toml,.ini,.xml,.svg,.log,*/*";
+    attachCapBadgeEl.textContent = "Files enabled";
+    dropOverlayTextEl.textContent = "Drop files or documents to attach";
+  }
+  attachCapBadgeEl.classList.remove("hidden");
+
+  // Filter out pending attachments if user switched to a provider that disallows them
+  const filtered = state.pendingAttachments.filter(
+    (a) => (a.kind === "image" && canImg) || (a.kind === "file" && canFile)
+  );
+  if (filtered.length !== state.pendingAttachments.length) {
+    state.pendingAttachments = filtered;
+    renderPendingAttachments();
+  }
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsArrayBuffer(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+async function optimizeImageIfNeeded(file) {
+  const dataUrl = await readFileAsDataURL(file);
+  if (file.size <= 2 * 1024 * 1024 || file.type === "image/gif") {
+    return dataUrl;
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 2048;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL("image/jpeg", 0.88));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function handleIncomingFiles(fileList) {
+  const active = getActiveProvider();
+  if (!active) return;
+
+  const canImg = Boolean(active.allowImages);
+  const canFile = Boolean(active.allowFiles);
+
+  if (!canImg && !canFile) {
+    showComposerNotice(`Attachments are disabled for "${active.name}". Enable them in API Keys & Settings.`);
+    return;
+  }
+
+  for (const file of Array.from(fileList)) {
+    const isImg = file.type.startsWith("image/") && file.type !== "image/svg+xml";
+
+    if (isImg) {
+      if (!canImg) {
+        showComposerNotice(`Photos & Images are turned off for "${active.name}" (check API Keys & Settings).`);
+        continue;
+      }
+      if (file.size > 20 * 1024 * 1024) {
+        showComposerNotice(`"${file.name}" exceeds the 20 MB image limit.`);
+        continue;
+      }
+      const dataUrl = await optimizeImageIfNeeded(file);
+      state.pendingAttachments.push({
+        id: crypto.randomUUID(),
+        kind: "image",
+        name: file.name || "pasted-image.png",
+        mimeType: file.type || "image/png",
+        size: file.size,
+        dataUrl
+      });
+    } else {
+      if (!canFile) {
+        showComposerNotice(`File attachments are turned off for "${active.name}" (check API Keys & Settings).`);
+        continue;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        showComposerNotice(`"${file.name}" exceeds the 2 MB text/file limit.`);
+        continue;
+      }
+      const buf = await readFileAsArrayBuffer(file);
+      const bytes = new Uint8Array(buf);
+      let hasNullByte = false;
+      const checkLen = Math.min(bytes.length, 8192);
+      for (let i = 0; i < checkLen; i++) {
+        if (bytes[i] === 0) {
+          hasNullByte = true;
+          break;
+        }
+      }
+      let textContent = "";
+      if (!hasNullByte) {
+        textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      }
+      state.pendingAttachments.push({
+        id: crypto.randomUUID(),
+        kind: "file",
+        name: file.name || "attachment.txt",
+        mimeType: file.type || "text/plain",
+        size: file.size,
+        textContent
+      });
+    }
+  }
+
+  renderPendingAttachments();
+  messageInputEl.focus();
+}
+
+function renderPendingAttachments() {
+  attachmentStripEl.innerHTML = "";
+  if (state.pendingAttachments.length === 0) {
+    attachmentStripEl.classList.add("hidden");
+    return;
+  }
+  attachmentStripEl.classList.remove("hidden");
+
+  for (const att of state.pendingAttachments) {
+    const chip = document.createElement("div");
+    chip.className = "att-chip";
+
+    if (att.kind === "image" && att.dataUrl) {
+      const img = document.createElement("img");
+      img.className = "att-thumb";
+      img.src = att.dataUrl;
+      img.alt = att.name;
+      chip.appendChild(img);
+    } else {
+      const icon = document.createElement("div");
+      icon.className = "att-file-icon";
+      icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+      chip.appendChild(icon);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "att-meta";
+    meta.innerHTML = `<span class="att-name" title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span><span class="att-size">${formatBytes(att.size)}</span>`;
+    chip.appendChild(meta);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "att-remove";
+    removeBtn.title = "Remove";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
+      state.pendingAttachments = state.pendingAttachments.filter((x) => x.id !== att.id);
+      renderPendingAttachments();
+    });
+    chip.appendChild(removeBtn);
+
+    attachmentStripEl.appendChild(chip);
+  }
+}
+
+function openLightbox(src, caption) {
+  lightboxImgEl.src = src;
+  lightboxCaptionEl.textContent = caption || "";
+  lightboxModalEl.classList.remove("hidden");
+}
+
+function closeLightbox() {
+  lightboxModalEl.classList.add("hidden");
+  lightboxImgEl.src = "";
+}
+
 // --- Rendering ---
 
 function renderTopbar() {
@@ -307,6 +576,7 @@ function renderTopbar() {
 
   const hasSys = Boolean(state.settings.systemPrompt && state.settings.systemPrompt.trim());
   systemPromptBadgeEl.textContent = hasSys ? "Custom system prompt" : "Raw · 0 sys tokens";
+  updateAttachmentControls();
 }
 
 function renderHistory() {
@@ -354,28 +624,223 @@ function renderHistory() {
     item.addEventListener("click", () => {
       if (state.activeStreamId) return;
       state.activeConvId = conv.id;
+      state.autoScroll = true;
       renderHistory();
-      renderChat();
+      renderChat(true);
     });
 
     historyListEl.appendChild(item);
   }
 }
 
-function renderChat(scrollToBottom = true) {
+function buildMessageMetaEl(msg) {
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.className = "msg-copy-btn";
+  copyBtn.textContent = "Copy";
+  copyBtn.addEventListener("click", () => {
+    navigator.clipboard.writeText(msg.content || "");
+    copyBtn.textContent = "Copied";
+    setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+  });
+  meta.appendChild(copyBtn);
+
+  if (msg.usage && (msg.usage.prompt_tokens || msg.usage.completion_tokens)) {
+    const usageSpan = document.createElement("span");
+    usageSpan.textContent = `${msg.usage.prompt_tokens || 0} in · ${msg.usage.completion_tokens || 0} out`;
+    meta.appendChild(usageSpan);
+  }
+  return meta;
+}
+
+function createMessageRow(msg, index) {
+  const row = document.createElement("div");
+  row.className = `msg-row ${msg.role}`;
+  row.dataset.index = index;
+  const isRowStreaming = Boolean(state.activeStreamId && index === state.streamingMsgIndex);
+
+  if (msg.role === "user") {
+    if (Array.isArray(msg.attachments) && msg.attachments.length > 0) {
+      const attWrap = document.createElement("div");
+      attWrap.className = "msg-attachments";
+      for (const att of msg.attachments) {
+        if (att.kind === "image" && att.dataUrl) {
+          const img = document.createElement("img");
+          img.className = "msg-att-img";
+          img.src = att.dataUrl;
+          img.alt = att.name || "Attached image";
+          img.title = att.name || "Click to enlarge";
+          img.addEventListener("click", () => openLightbox(att.dataUrl, att.name));
+          attWrap.appendChild(img);
+        } else {
+          const fileCard = document.createElement("div");
+          fileCard.className = "msg-att-file";
+          fileCard.innerHTML = `
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <div class="msg-att-file-info">
+              <span class="msg-att-file-name" title="${escapeHtml(att.name)}">${escapeHtml(att.name)}</span>
+              <span class="msg-att-file-size">${formatBytes(att.size)}</span>
+            </div>
+          `;
+          attWrap.appendChild(fileCard);
+        }
+      }
+      row.appendChild(attWrap);
+    }
+
+    if (msg.content) {
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble";
+      bubble.textContent = msg.content;
+      row.appendChild(bubble);
+    }
+  } else {
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+
+    if (msg.error) {
+      bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
+    } else {
+      const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
+      if (reasoning) {
+        const details = document.createElement("details");
+        details.className = "think-box";
+        if (isRowStreaming && !content) {
+          details.open = true;
+        }
+        const summary = document.createElement("summary");
+        summary.textContent = "Thinking";
+        summary.addEventListener("click", () => {
+          details.dataset.userToggled = "1";
+        });
+        const thinkBody = document.createElement("div");
+        thinkBody.className = "think-content";
+        thinkBody.textContent = reasoning;
+        details.appendChild(summary);
+        details.appendChild(thinkBody);
+        bubble.appendChild(details);
+      }
+
+      const mdDiv = document.createElement("div");
+      mdDiv.className = "md-content";
+      mdDiv.innerHTML = content
+        ? renderMarkdown(content, isRowStreaming)
+        : isRowStreaming
+          ? '<span class="muted">...</span>'
+          : "";
+      bubble.appendChild(mdDiv);
+    }
+
+    row.appendChild(bubble);
+
+    if (!isRowStreaming) {
+      row.appendChild(buildMessageMetaEl(msg));
+    }
+  }
+
+  return row;
+}
+
+// Incremental DOM update for active streaming message — preserves scroll position & other rows
+function updateStreamingMessageDOM(finalize = false) {
+  const conv = getActiveConversation();
+  if (!conv) return;
+  const idx = state.streamingMsgIndex;
+  const msg = conv.messages[idx];
+  if (!msg) return;
+
+  const row = chatThreadEl.querySelector(`.msg-row[data-index="${idx}"]`);
+  if (!row) {
+    renderChat(false);
+    scrollToBottom(false);
+    return;
+  }
+
+  const bubble = row.querySelector(".msg-bubble");
+  if (!bubble) return;
+
+  if (msg.error) {
+    bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
+  } else {
+    const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
+    let details = bubble.querySelector("details.think-box");
+
+    if (reasoning) {
+      if (!details) {
+        details = document.createElement("details");
+        details.className = "think-box";
+        details.open = !content;
+        const summary = document.createElement("summary");
+        summary.textContent = "Thinking";
+        summary.addEventListener("click", () => {
+          details.dataset.userToggled = "1";
+        });
+        const thinkBody = document.createElement("div");
+        thinkBody.className = "think-content";
+        details.appendChild(summary);
+        details.appendChild(thinkBody);
+        bubble.insertBefore(details, bubble.firstChild);
+      }
+      const thinkBody = details.querySelector(".think-content");
+      if (thinkBody && thinkBody.textContent !== reasoning) {
+        thinkBody.textContent = reasoning;
+      }
+      if (!details.dataset.userToggled) {
+        details.open = !content;
+      }
+    }
+
+    let mdDiv = bubble.querySelector(".md-content");
+    if (!mdDiv) {
+      mdDiv = document.createElement("div");
+      mdDiv.className = "md-content";
+      bubble.appendChild(mdDiv);
+    }
+    mdDiv.innerHTML = content
+      ? renderMarkdown(content, !finalize)
+      : !finalize
+        ? '<span class="muted">...</span>'
+        : "";
+  }
+
+  if (finalize) {
+    const existingMeta = row.querySelector(".msg-meta");
+    if (existingMeta) existingMeta.remove();
+    row.appendChild(buildMessageMetaEl(msg));
+  }
+
+  scrollToBottom(false);
+}
+
+function scheduleStreamingDOMUpdate() {
+  if (streamRenderRaf) return;
+  streamRenderRaf = requestAnimationFrame(() => {
+    streamRenderRaf = 0;
+    updateStreamingMessageDOM(false);
+  });
+}
+
+function renderChat(forceBottom = false) {
   const conv = getActiveConversation();
   chatThreadEl.innerHTML = "";
 
   if (!conv || conv.messages.length === 0) {
     const provider = getActiveProvider();
     const ready = isProviderReady(provider);
+    const caps = [];
+    if (provider?.allowImages) caps.push("photos");
+    if (provider?.allowFiles) caps.push("files");
+    const capNote = caps.length ? ` Attachments (${caps.join(" & ")}) enabled.` : "";
+
     chatThreadEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-logo">DS</div>
         <h1>DeepSeek BYOK</h1>
         <p>${
           ready
-            ? `Connected to <strong>${escapeHtml(provider.name)}</strong> (${escapeHtml(state.settings.activeModel)}). Pure text chat with zero hidden system prompts.`
+            ? `Connected to <strong>${escapeHtml(provider.name)}</strong> (${escapeHtml(state.settings.activeModel)}). Pure chat with zero hidden system prompts.${escapeHtml(capNote)}`
             : `Add your DeepSeek API key (or any OpenAI-compatible endpoint) to start chatting.`
         }</p>
         ${ready ? "" : '<button class="empty-cta" id="openKeysCta">Add API Key</button>'}
@@ -383,74 +848,16 @@ function renderChat(scrollToBottom = true) {
     `;
     const cta = $("openKeysCta");
     if (cta) cta.addEventListener("click", openSettingsModal);
+    scrollBottomBtnEl.classList.add("hidden");
     return;
   }
 
   conv.messages.forEach((msg, index) => {
-    const row = document.createElement("div");
-    row.className = `msg-row ${msg.role}`;
-    row.dataset.index = index;
-
-    if (msg.role === "user") {
-      const bubble = document.createElement("div");
-      bubble.className = "msg-bubble";
-      bubble.textContent = msg.content;
-      row.appendChild(bubble);
-    } else {
-      const bubble = document.createElement("div");
-      bubble.className = "msg-bubble";
-
-      if (msg.error) {
-        bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
-      } else {
-        const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
-        if (reasoning) {
-          const details = document.createElement("details");
-          details.className = "think-box";
-          if (state.activeStreamId && index === state.streamingMsgIndex && !content) {
-            details.open = true;
-          }
-          details.innerHTML = `<summary>Thinking</summary><div class="think-content">${escapeHtml(reasoning)}</div>`;
-          bubble.appendChild(details);
-        }
-
-        const mdDiv = document.createElement("div");
-        mdDiv.className = "md-content";
-        mdDiv.innerHTML = content ? renderMarkdown(content) : (state.activeStreamId && index === state.streamingMsgIndex ? '<span class="muted">...</span>' : "");
-        bubble.appendChild(mdDiv);
-      }
-
-      row.appendChild(bubble);
-
-      if (!state.activeStreamId || index !== state.streamingMsgIndex) {
-        const meta = document.createElement("div");
-        meta.className = "msg-meta";
-
-        const copyBtn = document.createElement("button");
-        copyBtn.className = "msg-copy-btn";
-        copyBtn.textContent = "Copy";
-        copyBtn.addEventListener("click", () => {
-          navigator.clipboard.writeText(msg.content || "");
-          copyBtn.textContent = "Copied";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
-        });
-        meta.appendChild(copyBtn);
-
-        if (msg.usage && (msg.usage.prompt_tokens || msg.usage.completion_tokens)) {
-          const usageSpan = document.createElement("span");
-          usageSpan.textContent = `${msg.usage.prompt_tokens || 0} in · ${msg.usage.completion_tokens || 0} out`;
-          meta.appendChild(usageSpan);
-        }
-
-        row.appendChild(meta);
-      }
-    }
-
-    chatThreadEl.appendChild(row);
+    chatThreadEl.appendChild(createMessageRow(msg, index));
   });
 
-  if (scrollToBottom) {
-    scrollToBottomFn(true);
+  if (forceBottom) {
+    scrollToBottom(true);
   } else {
     updateScrollBottomButton();
   }
@@ -468,8 +875,9 @@ function setStreamingUI(isStreaming) {
 function createNewChat() {
   if (state.activeStreamId) return;
   state.activeConvId = null;
+  state.autoScroll = true;
   renderHistory();
-  renderChat();
+  renderChat(false);
   messageInputEl.focus();
 }
 
@@ -497,7 +905,7 @@ async function deleteConversation(id) {
     state.activeConvId = state.conversations[0]?.id || null;
   }
   renderHistory();
-  renderChat();
+  renderChat(true);
 }
 
 // --- Sending Messages ---
@@ -505,7 +913,8 @@ async function deleteConversation(id) {
 async function sendMessage() {
   if (state.activeStreamId) return;
   const text = messageInputEl.value.trim();
-  if (!text) return;
+  const attachments = [...state.pendingAttachments];
+  if (!text && attachments.length === 0) return;
 
   const provider = getActiveProvider();
   if (!provider || !isProviderReady(provider)) {
@@ -514,10 +923,11 @@ async function sendMessage() {
   }
 
   let conv = getActiveConversation();
+  const titleSeed = text || attachments[0]?.name || "Attachment";
   if (!conv) {
     conv = {
       id: crypto.randomUUID(),
-      title: text.slice(0, 48).replace(/\s+/g, " "),
+      title: titleSeed.slice(0, 48).replace(/\s+/g, " "),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       providerId: provider.id,
@@ -528,7 +938,16 @@ async function sendMessage() {
     state.activeConvId = conv.id;
   }
 
-  conv.messages.push({ role: "user", content: text, timestamp: Date.now() });
+  const userMsg = {
+    role: "user",
+    content: text,
+    timestamp: Date.now()
+  };
+  if (attachments.length > 0) {
+    userMsg.attachments = attachments;
+  }
+
+  conv.messages.push(userMsg);
   const assistantMsg = { role: "assistant", content: "", reasoning: "", timestamp: Date.now() };
   conv.messages.push(assistantMsg);
   conv.updatedAt = Date.now();
@@ -536,18 +955,22 @@ async function sendMessage() {
   conv.model = state.settings.activeModel;
 
   messageInputEl.value = "";
+  state.pendingAttachments = [];
+  renderPendingAttachments();
   autoResizeInput();
 
   const streamId = crypto.randomUUID();
   state.activeStreamId = streamId;
   state.streamingMsgIndex = conv.messages.length - 1;
+  state.autoScroll = true;
   setStreamingUI(true);
   renderHistory();
   renderChat(true);
 
   const historyToSend = conv.messages.slice(0, -1).map((m) => ({
     role: m.role,
-    content: m.content
+    content: m.content,
+    attachments: m.attachments
   }));
 
   try {
@@ -560,75 +983,6 @@ async function sendMessage() {
   } catch (err) {
     handleStreamError({ streamId, error: err.message || String(err) });
   }
-}
-
-// Update only the active streaming message row instead of rebuilding the full chat thread DOM.
-function updateStreamingMessageDOM(finalize = false) {
-  const conv = getActiveConversation();
-  if (!conv) return;
-  const idx = state.streamingMsgIndex;
-  const msg = conv.messages[idx];
-  if (!msg) return;
-
-  const row = chatThreadEl.querySelector(`.msg-row[data-index="${idx}"]`);
-  if (!row) {
-    renderChat(false);
-    scrollToBottomFn(false);
-    return;
-  }
-
-  const bubble = row.querySelector(".msg-bubble");
-  if (!bubble) return;
-
-  if (msg.error) {
-    bubble.innerHTML = `<div class="msg-error">${escapeHtml(msg.error)}</div>`;
-  } else {
-    const { reasoning, content } = splitThinkTags(msg.content, msg.reasoning);
-    let details = bubble.querySelector("details.think-box");
-    if (reasoning) {
-      if (!details) {
-        details = document.createElement("details");
-        details.className = "think-box";
-        details.open = !content;
-        const summary = document.createElement("summary");
-        summary.textContent = "Thinking";
-        summary.addEventListener("click", () => { details.dataset.userToggled = "1"; });
-        const thinkBody = document.createElement("div");
-        thinkBody.className = "think-content";
-        details.appendChild(summary);
-        details.appendChild(thinkBody);
-        bubble.insertBefore(details, bubble.firstChild);
-      }
-      const thinkBody = details.querySelector(".think-content");
-      if (thinkBody && thinkBody.textContent !== reasoning) {
-        thinkBody.textContent = reasoning;
-      }
-      if (!details.dataset.userToggled) {
-        details.open = !content;
-      }
-    }
-
-    let mdDiv = bubble.querySelector(".md-content");
-    if (!mdDiv) {
-      mdDiv = document.createElement("div");
-      mdDiv.className = "md-content";
-      bubble.appendChild(mdDiv);
-    }
-    mdDiv.innerHTML = content ? renderMarkdown(content) : (!finalize ? '<span class="muted">...</span>' : "");
-  }
-
-  if (finalize) {
-    renderChat(false);
-  }
-  scrollToBottomFn(false);
-}
-
-function scheduleStreamingDOMUpdate() {
-  if (streamRenderRaf) return;
-  streamRenderRaf = requestAnimationFrame(() => {
-    streamRenderRaf = 0;
-    updateStreamingMessageDOM(false);
-  });
 }
 
 function handleStreamChunk({ streamId, contentDelta, reasoningDelta }) {
@@ -656,12 +1010,11 @@ async function handleStreamDone({ streamId, usage }) {
     conv.updatedAt = Date.now();
     await window.api.saveConversation(conv);
   }
+  updateStreamingMessageDOM(true);
   state.activeStreamId = null;
   state.streamingMsgIndex = -1;
   setStreamingUI(false);
   renderHistory();
-  renderChat(false);
-  scrollToBottomFn(false);
   messageInputEl.focus();
 }
 
@@ -677,11 +1030,10 @@ async function handleStreamError({ streamId, error }) {
     conv.updatedAt = Date.now();
     await window.api.saveConversation(conv);
   }
+  updateStreamingMessageDOM(true);
   state.activeStreamId = null;
   state.streamingMsgIndex = -1;
   setStreamingUI(false);
-  renderChat(false);
-  scrollToBottomFn(false);
 }
 
 // --- Settings Modal ---
@@ -717,6 +1069,8 @@ function syncFormToDraftProvider() {
     .split(/[\n,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+  prov.allowImages = Boolean(provAllowImagesEl.checked);
+  prov.allowFiles = Boolean(provAllowFilesEl.checked);
 }
 
 function renderProviderList() {
@@ -726,7 +1080,10 @@ function renderProviderList() {
     btn.type = "button";
     btn.className = `provider-item${p.id === state.editingProviderId ? " active" : ""}`;
     const dotClass = isProviderReady(p) ? "status-dot ready" : "status-dot";
-    btn.innerHTML = `<span class="history-title">${escapeHtml(p.name)}</span><span class="${dotClass}"></span>`;
+    const badges = [];
+    if (p.allowImages) badges.push('<span class="prov-cap-pill">IMG</span>');
+    if (p.allowFiles) badges.push('<span class="prov-cap-pill">FILE</span>');
+    btn.innerHTML = `<span class="history-title">${escapeHtml(p.name)}</span><span class="prov-badges">${badges.join("")}<span class="${dotClass}"></span></span>`;
     btn.addEventListener("click", () => {
       syncFormToDraftProvider();
       state.editingProviderId = p.id;
@@ -746,6 +1103,8 @@ function loadProviderIntoForm() {
   provApiKeyEl.type = "password";
   $("toggleKeyVisBtn").textContent = "Show";
   provModelsEl.value = (prov.models || []).join("\n");
+  provAllowImagesEl.checked = Boolean(prov.allowImages);
+  provAllowFilesEl.checked = prov.allowFiles !== undefined ? Boolean(prov.allowFiles) : true;
   fetchStatusEl.textContent = "";
   fetchStatusEl.className = "fetch-status";
 }
@@ -755,14 +1114,18 @@ function addProviderFromPreset(presetKey) {
   const base = PRESETS[presetKey] || {
     name: "Custom Provider",
     baseUrl: "https://api.deepseek.com/v1",
-    models: ["deepseek-chat"]
+    models: ["deepseek-chat"],
+    allowImages: false,
+    allowFiles: true
   };
   const next = {
     id: crypto.randomUUID(),
     name: base.name,
     baseUrl: base.baseUrl,
     apiKey: "",
-    models: [...base.models]
+    models: [...base.models],
+    allowImages: Boolean(base.allowImages),
+    allowFiles: Boolean(base.allowFiles)
   };
   state.draftSettings.providers.push(next);
   state.editingProviderId = next.id;
@@ -783,6 +1146,10 @@ $("toggleSidebarBtn").addEventListener("click", () => sidebarEl.classList.toggle
 $("settingsBtn").addEventListener("click", openSettingsModal);
 $("closeSettingsBtn").addEventListener("click", closeSettingsModal);
 $("cancelSettingsBtn").addEventListener("click", closeSettingsModal);
+$("closeLightboxBtn").addEventListener("click", closeLightbox);
+lightboxModalEl.addEventListener("click", (e) => {
+  if (e.target === lightboxModalEl) closeLightbox();
+});
 
 $("themeToggleBtn").addEventListener("click", async () => {
   state.settings.theme = state.settings.theme === "light" ? "dark" : "light";
@@ -796,13 +1163,65 @@ providerSelectEl.addEventListener("change", async () => {
   state.settings.activeModel = prov?.models?.[0] || "deepseek-chat";
   state.settings = await window.api.saveSettings(state.settings);
   renderTopbar();
-  renderChat(false);
+  if (!getActiveConversation()) renderChat(false);
 });
 
 modelSelectEl.addEventListener("change", async () => {
   state.settings.activeModel = modelSelectEl.value;
   state.settings = await window.api.saveSettings(state.settings);
   renderTopbar();
+});
+
+// Attachments: button, file input, clipboard paste, drag & drop
+attachBtnEl.addEventListener("click", () => {
+  fileInputEl.value = "";
+  fileInputEl.click();
+});
+
+fileInputEl.addEventListener("change", () => {
+  if (fileInputEl.files && fileInputEl.files.length > 0) {
+    handleIncomingFiles(fileInputEl.files);
+  }
+});
+
+messageInputEl.addEventListener("paste", (e) => {
+  const files = e.clipboardData?.files;
+  if (files && files.length > 0) {
+    e.preventDefault();
+    handleIncomingFiles(files);
+  }
+});
+
+let dragCounter = 0;
+mainAreaEl.addEventListener("dragenter", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  dragCounter++;
+  const active = getActiveProvider();
+  if (active && (active.allowImages || active.allowFiles)) {
+    dropOverlayEl.classList.remove("hidden");
+  }
+});
+
+mainAreaEl.addEventListener("dragover", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+});
+
+mainAreaEl.addEventListener("dragleave", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  dragCounter = Math.max(0, dragCounter - 1);
+  if (dragCounter === 0) {
+    dropOverlayEl.classList.add("hidden");
+  }
+});
+
+mainAreaEl.addEventListener("drop", (e) => {
+  dragCounter = 0;
+  dropOverlayEl.classList.add("hidden");
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  handleIncomingFiles(e.dataTransfer.files);
 });
 
 sendBtnEl.addEventListener("click", sendMessage);
@@ -821,8 +1240,25 @@ messageInputEl.addEventListener("keydown", (e) => {
   }
 });
 
-// Copy code button delegation
+// Copy code & Preview/Code tab delegation inside chat thread
 chatThreadEl.addEventListener("click", (e) => {
+  const tabBtn = e.target.closest("[data-view-tab]");
+  if (tabBtn) {
+    const block = tabBtn.closest("[data-html-block]");
+    if (!block) return;
+    const mode = tabBtn.dataset.viewTab;
+    const previewWrap = block.querySelector(".html-preview-wrap");
+    const preEl = block.querySelector("pre");
+    block.querySelectorAll("[data-view-tab]").forEach((b) => {
+      b.classList.toggle("active", b === tabBtn);
+    });
+    if (previewWrap && preEl) {
+      previewWrap.classList.toggle("hidden", mode !== "preview");
+      preEl.classList.toggle("hidden", mode !== "code");
+    }
+    return;
+  }
+
   const btn = e.target.closest("[data-copy-code]");
   if (!btn) return;
   const codeEl = btn.closest(".code-block")?.querySelector("code");
@@ -837,6 +1273,21 @@ $("addProviderBtn").addEventListener("click", () => addProviderFromPreset(null))
 
 document.querySelectorAll(".chip[data-preset]").forEach((chip) => {
   chip.addEventListener("click", () => addProviderFromPreset(chip.dataset.preset));
+});
+
+provAllowImagesEl.addEventListener("change", () => {
+  syncFormToDraftProvider();
+  renderProviderList();
+});
+
+provAllowFilesEl.addEventListener("change", () => {
+  syncFormToDraftProvider();
+  renderProviderList();
+});
+
+provNameEl.addEventListener("input", () => {
+  syncFormToDraftProvider();
+  renderProviderList();
 });
 
 $("toggleKeyVisBtn").addEventListener("click", () => {
@@ -891,7 +1342,7 @@ $("clearHistoryBtn").addEventListener("click", async () => {
   state.conversations = [];
   state.activeConvId = null;
   renderHistory();
-  renderChat();
+  renderChat(false);
 });
 
 $("saveSettingsBtn").addEventListener("click", async () => {
@@ -904,7 +1355,7 @@ $("saveSettingsBtn").addEventListener("click", async () => {
   state.settings = await window.api.saveSettings(state.draftSettings);
   closeSettingsModal();
   renderTopbar();
-  renderChat(false);
+  if (!getActiveConversation()) renderChat(false);
 });
 
 settingsModalEl.addEventListener("click", (e) => {
@@ -912,6 +1363,16 @@ settingsModalEl.addEventListener("click", (e) => {
 });
 
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!lightboxModalEl.classList.contains("hidden")) {
+      closeLightbox();
+      return;
+    }
+    if (!settingsModalEl.classList.contains("hidden")) {
+      closeSettingsModal();
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
     e.preventDefault();
     createNewChat();
@@ -919,8 +1380,6 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (settingsModalEl.classList.contains("hidden")) openSettingsModal();
     else closeSettingsModal();
-  } else if (e.key === "Escape" && !settingsModalEl.classList.contains("hidden")) {
-    closeSettingsModal();
   }
 });
 
@@ -934,7 +1393,7 @@ async function init() {
   applyTheme(state.settings.theme);
   renderTopbar();
   renderHistory();
-  renderChat(false);
+  renderChat(true);
 
   window.api.onChatChunk(handleStreamChunk);
   window.api.onChatDone(handleStreamDone);

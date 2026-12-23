@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -24,7 +25,108 @@ func TestKeyEncryptionRoundtrip(t *testing.T) {
 	}
 }
 
+func TestSettingsCapabilitiesPersistence(t *testing.T) {
+	tmp := t.TempDir()
+	store := NewStore(tmp)
+
+	initial := store.LoadSettings()
+	if len(initial.Providers) < 2 {
+		t.Fatalf("expected default providers")
+	}
+
+	initial.Providers = append(initial.Providers, Provider{
+		ID:          "custom-vision",
+		Name:        "Vision Endpoint",
+		BaseURL:     "https://openrouter.ai/api/v1",
+		APIKey:      "sk-or-secret",
+		Models:      []string{"google/gemini-2.5-flash"},
+		AllowImages: true,
+		AllowFiles:  false,
+	})
+
+	saved, err := store.SaveSettings(initial)
+	if err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+
+	var found *Provider
+	for i := range saved.Providers {
+		if saved.Providers[i].ID == "custom-vision" {
+			found = &saved.Providers[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("custom-vision provider not found after reload")
+	}
+	if !found.AllowImages || found.AllowFiles {
+		t.Fatalf("unexpected capabilities: AllowImages=%v AllowFiles=%v", found.AllowImages, found.AllowFiles)
+	}
+	if found.APIKey != "sk-or-secret" {
+		t.Fatalf("APIKey roundtrip failed")
+	}
+}
+
+func TestBuildAPIMessagesAttachments(t *testing.T) {
+	// 1. Text + file attachment stays plain string content (compatible with DeepSeek Official)
+	fileMsgs := BuildAPIMessages("", []ChatMessage{
+		{
+			Role:    "user",
+			Content: "Explain this code",
+			Attachments: []Attachment{
+				{
+					ID:          "1",
+					Kind:        "file",
+					Name:        "hello.py",
+					MimeType:    "text/x-python",
+					Size:        20,
+					TextContent: "print('hello')",
+				},
+			},
+		},
+	})
+	if len(fileMsgs) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(fileMsgs))
+	}
+	strContent, ok := fileMsgs[0]["content"].(string)
+	if !ok {
+		t.Fatalf("expected string content for file-only message, got %T", fileMsgs[0]["content"])
+	}
+	if !strings.Contains(strContent, "[Attached file: hello.py]") || !strings.Contains(strContent, "print('hello')") {
+		t.Fatalf("expected file content embedded, got %q", strContent)
+	}
+
+	// 2. Image attachment builds OpenAI multimodal content array
+	imgMsgs := BuildAPIMessages("Be concise", []ChatMessage{
+		{
+			Role:    "user",
+			Content: "What is in this photo?",
+			Attachments: []Attachment{
+				{
+					ID:       "2",
+					Kind:     "image",
+					Name:     "cat.png",
+					MimeType: "image/png",
+					Size:     128,
+					DataURL:  "data:image/png;base64,iVBORw0KGgo=",
+				},
+			},
+		},
+	})
+	if len(imgMsgs) != 2 || imgMsgs[0]["role"] != "system" {
+		t.Fatalf("expected system + user message, got %#v", imgMsgs)
+	}
+	parts, ok := imgMsgs[1]["content"].([]map[string]interface{})
+	if !ok || len(parts) != 2 {
+		t.Fatalf("expected 2 multimodal content parts, got %#v", imgMsgs[1]["content"])
+	}
+	if parts[0]["type"] != "text" || parts[1]["type"] != "image_url" {
+		t.Fatalf("unexpected multimodal part types: %#v", parts)
+	}
+}
+
 func TestServerSSEStreamingAndAuth(t *testing.T) {
+	// Mock upstream OpenAI-compatible SSE server
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
@@ -65,6 +167,7 @@ func TestServerSSEStreamingAndAuth(t *testing.T) {
 	}
 	defer srv.Shutdown()
 
+	// Unauthenticated request must return 403
 	unauthResp, err := http.Get(srv.URL() + "/api/settings")
 	if err != nil {
 		t.Fatalf("GET /api/settings: %v", err)
@@ -74,6 +177,7 @@ func TestServerSSEStreamingAndAuth(t *testing.T) {
 		t.Fatalf("expected 403 without token, got %d", unauthResp.StatusCode)
 	}
 
+	// Subscribe internal channel via SSE endpoint
 	ch := make(chan sseEvent, 16)
 	srv.subsMu.Lock()
 	srv.subscribers[ch] = struct{}{}
@@ -93,6 +197,9 @@ func TestServerSSEStreamingAndAuth(t *testing.T) {
 		t.Fatalf("POST /api/chat/send: %v", err)
 	}
 	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/chat/send, got %d", resp.StatusCode)
+	}
 
 	var gotDone bool
 	var combinedContent string

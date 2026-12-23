@@ -13,13 +13,25 @@ import (
 	"sync"
 )
 
-// Provider holds connection details and configured model IDs for an OpenAI-compatible endpoint.
+// Provider holds connection details, model list, and attachment flags for an OpenAI-compatible endpoint.
 type Provider struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	BaseURL string   `json:"baseUrl"`
-	APIKey  string   `json:"apiKey"`
-	Models  []string `json:"models"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	BaseURL     string   `json:"baseUrl"`
+	APIKey      string   `json:"apiKey"`
+	Models      []string `json:"models"`
+	AllowImages bool     `json:"allowImages"`
+	AllowFiles  bool     `json:"allowFiles"`
+}
+
+type storedProvider struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	BaseURL     string   `json:"baseUrl"`
+	APIKey      string   `json:"apiKey"`
+	Models      []string `json:"models"`
+	AllowImages *bool    `json:"allowImages,omitempty"`
+	AllowFiles  *bool    `json:"allowFiles,omitempty"`
 }
 
 type Settings struct {
@@ -32,21 +44,32 @@ type Settings struct {
 }
 
 type storedSettings struct {
-	Theme            string     `json:"theme"`
-	ActiveProviderID string     `json:"activeProviderId"`
-	ActiveModel      string     `json:"activeModel"`
-	SystemPrompt     string     `json:"systemPrompt"`
-	Temperature      *float64   `json:"temperature"`
-	Providers        []Provider `json:"providers"`
+	Theme            string           `json:"theme"`
+	ActiveProviderID string           `json:"activeProviderId"`
+	ActiveModel      string           `json:"activeModel"`
+	SystemPrompt     string           `json:"systemPrompt"`
+	Temperature      *float64         `json:"temperature"`
+	Providers        []storedProvider `json:"providers"`
+}
+
+type Attachment struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // "image" | "file"
+	Name        string `json:"name"`
+	MimeType    string `json:"mimeType"`
+	Size        int64  `json:"size"`
+	DataURL     string `json:"dataUrl,omitempty"`
+	TextContent string `json:"textContent,omitempty"`
 }
 
 type ChatMessage struct {
-	Role      string                 `json:"role"`
-	Content   string                 `json:"content"`
-	Reasoning string                 `json:"reasoning,omitempty"`
-	Error     string                 `json:"error,omitempty"`
-	Timestamp int64                  `json:"timestamp,omitempty"`
-	Usage     map[string]interface{} `json:"usage,omitempty"`
+	Role        string                 `json:"role"`
+	Content     string                 `json:"content"`
+	Reasoning   string                 `json:"reasoning,omitempty"`
+	Error       string                 `json:"error,omitempty"`
+	Timestamp   int64                  `json:"timestamp,omitempty"`
+	Usage       map[string]interface{} `json:"usage,omitempty"`
+	Attachments []Attachment           `json:"attachments,omitempty"`
 }
 
 type Conversation struct {
@@ -108,21 +131,32 @@ func DefaultSettings() Settings {
 		Temperature:      1.0,
 		Providers: []Provider{
 			{
-				ID:      "deepseek-official",
-				Name:    "DeepSeek Official",
-				BaseURL: "https://api.deepseek.com/v1",
-				APIKey:  "",
-				Models:  []string{"deepseek-chat", "deepseek-reasoner"},
+				ID:          "deepseek-official",
+				Name:        "DeepSeek Official",
+				BaseURL:     "https://api.deepseek.com/v1",
+				APIKey:      "",
+				Models:      []string{"deepseek-chat", "deepseek-reasoner"},
+				AllowImages: false,
+				AllowFiles:  true,
 			},
 			{
-				ID:      "local-ollama",
-				Name:    "Local Ollama",
-				BaseURL: "http://127.0.0.1:11434/v1",
-				APIKey:  "",
-				Models:  []string{"deepseek-r1:8b"},
+				ID:          "local-ollama",
+				Name:        "Local Ollama",
+				BaseURL:     "http://127.0.0.1:11434/v1",
+				APIKey:      "",
+				Models:      []string{"deepseek-r1:8b"},
+				AllowImages: false,
+				AllowFiles:  true,
 			},
 		},
 	}
+}
+
+func inferDefaultImages(baseURL string) bool {
+	lower := strings.ToLower(baseURL)
+	return strings.Contains(lower, "openrouter.ai") ||
+		strings.Contains(lower, "api.openai.com") ||
+		strings.Contains(lower, "generativelanguage.googleapis.com")
 }
 
 // writeJSONAtomic writes to a sibling .tmp file and renames it into place to avoid partial writes.
@@ -198,12 +232,22 @@ func (s *Store) loadSettingsUnlocked() Settings {
 			if len(models) == 0 {
 				models = []string{"deepseek-chat"}
 			}
+			allowImages := inferDefaultImages(baseURL)
+			if p.AllowImages != nil {
+				allowImages = *p.AllowImages
+			}
+			allowFiles := true
+			if p.AllowFiles != nil {
+				allowFiles = *p.AllowFiles
+			}
 			providers = append(providers, Provider{
-				ID:      id,
-				Name:    name,
-				BaseURL: baseURL,
-				APIKey:  DecryptKey(s.dataDir, p.APIKey),
-				Models:  models,
+				ID:          id,
+				Name:        name,
+				BaseURL:     baseURL,
+				APIKey:      DecryptKey(s.dataDir, p.APIKey),
+				Models:      models,
+				AllowImages: allowImages,
+				AllowFiles:  allowFiles,
 			})
 		}
 		out.Providers = providers
@@ -237,7 +281,7 @@ func (s *Store) SaveSettings(next Settings) (Settings, error) {
 	}
 	temp = math.Min(2.0, math.Max(0.0, temp))
 
-	storedProvs := make([]Provider, 0, len(next.Providers))
+	storedProvs := make([]storedProvider, 0, len(next.Providers))
 	for _, p := range next.Providers {
 		id := strings.TrimSpace(p.ID)
 		if id == "" {
@@ -254,12 +298,16 @@ func (s *Store) SaveSettings(next Settings) (Settings, error) {
 				models = append(models, trimmed)
 			}
 		}
-		storedProvs = append(storedProvs, Provider{
-			ID:      id,
-			Name:    name,
-			BaseURL: baseURL,
-			APIKey:  EncryptKey(s.dataDir, strings.TrimSpace(p.APIKey)),
-			Models:  models,
+		allowImg := p.AllowImages
+		allowFl := p.AllowFiles
+		storedProvs = append(storedProvs, storedProvider{
+			ID:          id,
+			Name:        name,
+			BaseURL:     baseURL,
+			APIKey:      EncryptKey(s.dataDir, strings.TrimSpace(p.APIKey)),
+			Models:      models,
+			AllowImages: &allowImg,
+			AllowFiles:  &allowFl,
 		})
 	}
 
