@@ -10,48 +10,115 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux
-            cmd: npm run dist:linux
-          - os: windows-latest
-            platform: win
-            cmd: npm run dist:win
-
-    runs-on: ${{ matrix.os }}
-
+  build-windows:
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
         with:
-          node-version: 22
-          cache: npm
+          go-version: "1.24"
+          cache: true
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Run tests
+        run: go test ./...
 
-      - name: Build ${{ matrix.platform }} package
-        run: ${{ matrix.cmd }}
+      - name: Embed Windows icon and manifest
+        run: go run ./cmd/genwinres
 
-      - name: Upload artifacts
+      - name: Build Windows portable executable
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o "dist/DeepSeek-BYOK-windows-x64.exe" .
+
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: deepseek-byok-${{ matrix.platform }}
+          name: deepseek-byok-win
+          path: dist/*.exe
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install GTK3 and WebKit2GTK headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build Linux binary and .deb package
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o "dist/deepseek-byok-linux-x64" .
+          chmod +x "dist/deepseek-byok-linux-x64"
+
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+ ]]; then
+            VER="1.1.0"
+          fi
+
+          PKGROOT="dist/debroot"
+          mkdir -p "$PKGROOT/DEBIAN"
+          mkdir -p "$PKGROOT/usr/bin"
+          mkdir -p "$PKGROOT/usr/share/applications"
+          mkdir -p "$PKGROOT/usr/share/icons/hicolor/256x256/apps"
+
+          cp "dist/deepseek-byok-linux-x64" "$PKGROOT/usr/bin/deepseek-byok"
+          chmod 0755 "$PKGROOT/usr/bin/deepseek-byok"
+          cp "assets/icon.png" "$PKGROOT/usr/share/icons/hicolor/256x256/apps/deepseek-byok.png"
+
+          printf '%s\n' \
+            "[Desktop Entry]" \
+            "Name=DeepSeek BYOK" \
+            "Comment=Minimal desktop chat client for DeepSeek and OpenAI-compatible BYOK APIs" \
+            "Exec=/usr/bin/deepseek-byok" \
+            "Icon=deepseek-byok" \
+            "Terminal=false" \
+            "Type=Application" \
+            "Categories=Utility;Development;" \
+            > "$PKGROOT/usr/share/applications/deepseek-byok.desktop"
+
+          printf '%s\n' \
+            "Package: deepseek-byok" \
+            "Version: ${VER}" \
+            "Section: utils" \
+            "Priority: optional" \
+            "Architecture: amd64" \
+            "Maintainer: Dejveko <Dejveko@users.noreply.github.com>" \
+            "Depends: libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37" \
+            "Description: Lightweight desktop chat app for DeepSeek and OpenAI-compatible BYOK APIs" \
+            " Distraction-free native WebView chat client with OS-encrypted key storage," \
+            " per-provider photo and file attachments, and live HTML rendering." \
+            > "$PKGROOT/DEBIAN/control"
+
+          dpkg-deb --root-owner-group --build "$PKGROOT" "dist/deepseek-byok_${VER}_amd64.deb"
+          rm -rf "$PKGROOT"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-byok-linux
           path: |
-            dist/*.AppImage
+            dist/deepseek-byok-linux-x64
             dist/*.deb
-            dist/*.exe
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [build-windows, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
