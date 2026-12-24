@@ -62,10 +62,10 @@ MIT
 
 ### Linux (Ubuntu / Debian / Linux Mint Cinnamon)
 
-Installs runtime dependencies, downloads the interactive setup wizard to your Desktop, runs it (choose install folder + Desktop shortcut), and removes the wizard afterward:
+Checks `curl` (installs only if missing), downloads the interactive setup wizard to your Desktop, installs any missing GTK/WebKit dependencies, lets you choose install folder + Desktop shortcut, and removes the wizard afterward:
 
 ```bash
-sudo apt-get update && sudo apt-get install -y curl libgtk-3-0 libwebkit2gtk-4.1-0 && curl -fsSL https://raw.githubusercontent.com/Dejveko/byok-keychain/main/install.sh -o ~/Desktop/byok-install.sh && chmod +x ~/Desktop/byok-install.sh && ~/Desktop/byok-install.sh
+command -v curl >/dev/null || (sudo apt-get update && sudo apt-get install -y curl); curl -fsSL https://raw.githubusercontent.com/Dejveko/byok-keychain/main/install.sh -o ~/Desktop/byok-install.sh && chmod +x ~/Desktop/byok-install.sh && ~/Desktop/byok-install.sh
 ```
 
 ### Windows (PowerShell)
