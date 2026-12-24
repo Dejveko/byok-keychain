@@ -19,6 +19,16 @@ Built with a native Go backend and OS WebView (Microsoft Edge WebView2 on Window
 - **Execution modes (`Chat` / `Plan` / `Ask` / `Auto`):** Plain `Chat` stays untouched by default; pick an optional workspace folder to unlock read-only `Plan`, approval-gated `Ask`, or autonomous `Auto` file and command tools strictly jailed inside that folder.
 - **Multi-bot orchestrator:** Toggle **Orchestrate** to split complex tasks into specialist roles, adjust the recommended simultaneous bot count (`1–6`), and approve inline (with a **"Don't ask again"** toggle to run future plans automatically).
 
+## Interactive Installer Wizard
+
+The easiest way to install **BYOK Keychain** is the interactive setup wizard (`install.sh` on Linux, `install.ps1` on Windows). It:
+
+1. Checks and installs required OS runtime dependencies (`libgtk-3-0` / `libwebkit2gtk-4.1-0` on Linux, WebView2 check on Windows).
+2. Prompts you for the **install location**.
+3. Asks whether you want a **Desktop shortcut** (and marks it trusted on Linux Mint Cinnamon).
+4. Downloads the latest release binary from GitHub and sets up app menu entries.
+5. Automatically deletes the installer wizard file once installation finishes.
+
 ## Building from Source
 
 ### Prerequisites
@@ -45,3 +55,23 @@ Pre-built Windows (`.exe`) and Linux (`.deb` + standalone binary) packages are b
 ## License
 
 MIT
+
+---
+
+## Quick Install (All Dependencies + Installer to Desktop)
+
+### Linux (Ubuntu / Debian / Linux Mint Cinnamon)
+
+Installs runtime dependencies, downloads the interactive setup wizard to your Desktop, runs it (choose install folder + Desktop shortcut), and removes the wizard afterward:
+
+```bash
+sudo apt-get update && sudo apt-get install -y curl libgtk-3-0 libwebkit2gtk-4.1-0 && curl -fsSL https://raw.githubusercontent.com/Dejveko/byok-keychain/main/install.sh -o ~/Desktop/byok-install.sh && chmod +x ~/Desktop/byok-install.sh && ~/Desktop/byok-install.sh
+```
+
+### Windows (PowerShell)
+
+Checks WebView2, downloads the interactive setup wizard to your Desktop, runs it (choose install folder + Desktop shortcut), and removes the wizard afterward:
+
+```powershell
+$wiz = "$HOME\Desktop\byok-install.ps1"; Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Dejveko/byok-keychain/main/install.ps1" -OutFile $wiz -UseBasicParsing; powershell -ExecutionPolicy Bypass -File $wiz
+```
