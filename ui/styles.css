@@ -1,5 +1,7 @@
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2398a2b8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --bg-app: #0d0f14;
   --bg-sidebar: #11141c;
   --bg-surface: #161a24;
@@ -28,6 +30,8 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23525d73' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   --bg-app: #f7f8fa;
   --bg-sidebar: #eff1f5;
   --bg-surface: #ffffff;
@@ -427,21 +431,32 @@ button {
 }
 
 .select-pill {
-  background: var(--bg-surface);
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--bg-surface);
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 5px 8px;
+  padding: 5px 26px 5px 10px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-primary);
   outline: none;
+  cursor: pointer;
   min-width: 72px;
   flex: 0 1 auto;
   max-width: 175px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.select-pill option {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 .select-pill:hover,
