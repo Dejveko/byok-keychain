@@ -2381,6 +2381,9 @@ async function init() {
   state.activeConvId = state.conversations[0]?.id || null;
 
   applyTheme(state.settings.theme);
+  if (window.innerWidth <= 680) {
+    sidebarEl.classList.add("collapsed");
+  }
   renderTopbar();
   renderSkillsChecklist();
   renderHistory();

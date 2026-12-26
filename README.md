@@ -1,8 +1,8 @@
 # BYOK Keychain
 
-A lightweight (~4 MB), distraction-free desktop chat client for **DeepSeek** and any OpenAI-compatible API endpoint (OpenRouter, Ollama, LM Studio, vLLM, etc.) on **Windows** and **Linux**.
+A lightweight (~4 MB), distraction-free chat client for **DeepSeek** and any OpenAI-compatible API endpoint (OpenRouter, Ollama, LM Studio, vLLM, etc.) on **Windows**, **Linux**, and **Android**.
 
-Built with a native Go backend and OS WebView (Microsoft Edge WebView2 on Windows, WebKit2GTK on Linux) — instant startup without bundling a 200 MB browser runtime.
+Built with a native Go backend and OS WebView (Microsoft Edge WebView2 on Windows, WebKit2GTK on Linux, Android WebView on mobile) — instant startup without bundling a 200 MB browser runtime.
 
 ## Features
 
@@ -50,7 +50,11 @@ go build -trimpath -ldflags="-s -w -H windowsgui" -o "BYOK Keychain.exe" .
 go build -trimpath -ldflags="-s -w" -o byok-keychain .
 ```
 
-Pre-built Windows (`.exe`) and Linux (`.deb` + standalone binary) packages are built automatically via GitHub Actions on every push and `v*` release tag.
+Pre-built Windows (`.exe`), Linux (`.deb` + standalone binary), and Android (`.apk`) packages are built automatically via GitHub Actions on every push and `v*` release tag.
+
+### Android (`.apk`)
+
+Download **`BYOK-Keychain-android.apk`** directly from the [GitHub Releases](https://github.com/Dejveko/byok-keychain/releases/latest) page and tap to install on Android 7.0+ (`arm64-v8a` / `x86_64`).
 
 ## License
 

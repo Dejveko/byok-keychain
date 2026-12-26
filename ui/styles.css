@@ -2075,6 +2075,68 @@ button {
   }
 }
 
+/* Mobile phone layout */
+@media (max-width: 680px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 276px;
+    min-width: 276px;
+    z-index: 60;
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.45);
+  }
+
+  .sidebar.collapsed {
+    transform: translateX(-100%);
+    width: 276px;
+    min-width: 276px;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .topbar {
+    padding: 6px 10px;
+    min-height: 48px;
+  }
+
+  .select-pill {
+    max-width: 118px;
+    font-size: 12px;
+    padding: 5px 22px 5px 8px;
+  }
+
+  .chat-viewport {
+    padding: 14px 12px 10px;
+  }
+
+  .composer-wrap {
+    padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .modal-card {
+    max-height: 94vh;
+  }
+
+  .modal-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .modal-col-list {
+    width: 100%;
+    min-width: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    max-height: 200px;
+  }
+}
+
 /* Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

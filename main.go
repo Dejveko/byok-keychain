@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"log"
+	"os"
 	"sync"
 
 	"byok-keychain/internal/appserver"
@@ -24,7 +25,7 @@ func main() {
 		log.Fatalf("failed to load embedded UI: %v", err)
 	}
 
-	store := appserver.NewStore("")
+	store := appserver.NewStore(os.Getenv("BYOK_DATA_DIR"))
 	initialSettings := store.LoadSettings()
 
 	// Allow the HTTP settings handler to notify the native window frame
